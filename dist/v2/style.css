@@ -2099,6 +2099,57 @@ dialog.v2-dialog::backdrop {
   cursor: crosshair;
 }
 
+/* Non-blocking Pending Notice Pills (Zero Forced Popups) */
+.v2-pending-dock {
+  position: absolute;
+  top: 0.55rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  max-width: min(92%, 580px);
+  pointer-events: none;
+}
+.v2-pending-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgba(25, 20, 14, 0.92);
+  border: 1px solid rgba(226, 186, 98, 0.72);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+}
+.v2-pending-open {
+  border: 0;
+  background: transparent;
+  color: #fceec7;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.34rem 0.65rem 0.34rem 0.75rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.v2-pending-open:hover {
+  background: rgba(226, 186, 98, 0.16);
+}
+.v2-pending-dismiss {
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  padding: 0.34rem 0.55rem;
+  cursor: pointer;
+}
+.v2-pending-dismiss:hover {
+  color: #fff;
+  background: rgba(220, 80, 68, 0.25);
+}
+
 /* 4-Branch Reform Tech Tree */
 .v7-reform-grid {
   display: grid;
@@ -2330,5 +2381,16 @@ dialog.v2-tactical-dialog {
     font-size: 0.7rem;
     padding: 0.34rem 0.6rem;
     border-radius: 12px;
+  }
+  .v2-pending-dock {
+    top: 2.3rem;
+    max-width: 94%;
+  }
+  .v2-pending-open {
+    font-size: 0.7rem;
+    padding: 0.26rem 0.5rem 0.26rem 0.62rem;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

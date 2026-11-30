@@ -613,16 +613,86 @@ export function appointRegionalGovernor(world, state, region, officerKey, direct
   return next;
 }
 
+function findAnyRoadPath(world, fromKey, toKey, maxHops = 12) {
+  if (!fromKey || !toKey) return null;
+  if (fromKey === toKey) return [fromKey];
+  const visited = new Set([fromKey]);
+  const queue = [[fromKey]];
+  while (queue.length) {
+    const path = queue.shift();
+    if (path.length - 1 >= maxHops) continue;
+    const cur = path[path.length - 1];
+    const links = cityByKey(world, cur)?.links || [];
+    for (const nb of links) {
+      if (visited.has(nb)) continue;
+      const nextPath = [...path, nb];
+      if (nb === toKey) return nextPath;
+      visited.add(nb);
+      queue.push(nextPath);
+    }
+  }
+  return null;
+}
+
+/**
+ * 解析攻打远方目标城时，若路径被敌城阻隔则自动锁定沿途第一座敌城作为突破口
+ */
+function resolveCorpsAttackRoute(world, state, fromKey, targetKey) {
+  const player = state.player;
+  const direct = findRoadPath(world, state, player, fromKey, targetKey, { allowEnemyEnd: true, maxHops: 8 });
+  if (direct) return { route: direct, strikeKey: targetKey };
+
+  const anyPath = findAnyRoadPath(world, fromKey, targetKey, 12);
+  if (!anyPath || anyPath.length < 2) return null;
+  // Find first hostile city blocking the road to targetKey
+  for (let i = 1; i < anyPath.length; i += 1) {
+    const ck = anyPath[i];
+    const c = state.cities?.[ck];
+    if (c && isHostileV2(state, player, c.owner)) {
+      const subRoute = findRoadPath(world, state, player, fromKey, ck, { allowEnemyEnd: true, maxHops: 8 });
+      if (subRoute) return { route: subRoute, strikeKey: ck };
+      return null;
+    }
+  }
+  return null;
+}
+
+function ensureOfficerInCorpsCity(state, corps, cityKey) {
+  const player = state.player;
+  const local = availableOfficersInCity(state, cityKey, player);
+  if (local.length) return local;
+  // Pull idle commander first if free, else any idle officer inside corps
+  const candidates = [];
+  if (corps.commanderKey) {
+    const cmd = state.officers?.[corps.commanderKey];
+    if (cmd && cmd.faction === player && !cmd.armyId && !cmd.capturedBy && !cmd.transferringTo && (cmd.injuredDekads || 0) <= 0) {
+      candidates.push(cmd);
+    }
+  }
+  for (const ck of corps.cities || []) {
+    if (ck === cityKey) continue;
+    for (const o of availableOfficersInCity(state, ck, player)) {
+      if (!candidates.some((x) => x.key === o.key)) candidates.push(o);
+    }
+  }
+  if (!candidates.length) return [];
+  candidates.sort((a, b) => (b.command * 1.2 + b.might) - (a.command * 1.2 + a.might));
+  if (relocateIdleOfficer(state, candidates[0].key, cityKey, { makeCommanderIfEmpty: true })) {
+    return availableOfficersInCity(state, cityKey, player);
+  }
+  return [];
+}
+
 function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route, grainCost, events, { allowDeputy = true, customText = null } = {}) {
   const player = state.player;
-  const avail = availableOfficersInCity(state, fromCity.key, player)
+  const avail = ensureOfficerInCorpsCity(state, corps, fromCity.key)
     .slice()
     .sort((a, b) => (b.command * 1.2 + b.might * 0.85) - (a.command * 1.2 + a.might * 0.85));
   const off = avail[0];
   if (!off) return null;
   const deputy = (allowDeputy && avail.length >= 2) ? avail[1] : null;
   const maxSend = Math.max(0, (fromCity.troops || 0) - MIN_GARRISON_LEAVE);
-  const troops = clamp(Math.round(maxSend * (stance === "reinforce" ? 0.6 : 0.72)), MIN_DISPATCH_TROOPS, Math.min(2400, maxSend));
+  const troops = clamp(Math.round(maxSend * (stance === "reinforce" ? 0.65 : 0.78)), MIN_DISPATCH_TROOPS, Math.min(2800, maxSend));
   if (troops < MIN_DISPATCH_TROOPS || (state.factions[player]?.grain ?? 0) < grainCost) return null;
 
   fromCity.troops -= troops;
@@ -737,8 +807,25 @@ export function runPlayerCorpsDekad(world, state, events = []) {
       }
     }
 
-    const maxCorpsArmies = clamp(corps.cities.length, 1, 3);
+    const maxCorpsArmies = clamp(corps.cities.length + 1, 2, 4);
     let dispatchedThisTurn = false;
+
+    // B2. Auto-recruit inside corps cities if mission is offensive and troops are low
+    if (corps.allowRecruit !== false && (corps.mission === "conquer_city" || corps.mission === "conquer_faction") && fac.treasury >= 52 && fac.grain >= 40) {
+      const lowCity = corps.cities
+        .map((ck) => state.cities[ck])
+        .filter((c) => c && !state.sieges?.[c.key] && c.troops < 1450)
+        .sort((a, b) => b.troops - a.troops)[0];
+      if (lowCity) {
+        const recPrev = previewCityRecruit(state, lowCity.key, player);
+        if (recPrev.ok) {
+          fac.treasury -= recPrev.goldCost;
+          fac.grain -= recPrev.grainCost;
+          lowCity.troops += recPrev.amount;
+          lowCity.publicOrder = clamp((Number.isFinite(lowCity.publicOrder) ? lowCity.publicOrder : 78) - 2, 0, 100);
+        }
+      }
+    }
 
     // C. Priority 1: Rescue any besieged city inside this corps
     if (corpsArmies.length < maxCorpsArmies) {
@@ -748,12 +835,13 @@ export function runPlayerCorpsDekad(world, state, events = []) {
         if (already) continue;
         const helper = corps.cities
           .map((ck) => state.cities[ck])
-          .filter((c) => c && c.key !== cryKey && !state.sieges?.[c.key] && c.troops >= 1150 && availableOfficersInCity(state, c.key, player).length > 0)
+          .filter((c) => c && c.key !== cryKey && !state.sieges?.[c.key] && c.troops >= 950)
           .sort((a, b) => b.troops - a.troops)
-          .find((c) => findRoadPath(world, state, player, c.key, cryKey, { allowEnemyEnd: false, maxHops: 4 }));
+          .find((c) => findRoadPath(world, state, player, c.key, cryKey, { allowEnemyEnd: false, maxHops: 5 }));
         if (helper && fac.grain >= 12) {
-          const route = findRoadPath(world, state, player, helper.key, cryKey, { allowEnemyEnd: false, maxHops: 4 });
+          const route = findRoadPath(world, state, player, helper.key, cryKey, { allowEnemyEnd: false, maxHops: 5 });
           if (route && launchCorpsArmy(world, state, corps, helper, cryKey, "reinforce", route, 10, events)) {
+            corps.lastStatus = `🛡️ 正在驰援受围城池「${cityNameV2(world, cryKey)}」`;
             dispatchedThisTurn = true;
             break;
           }
@@ -769,6 +857,7 @@ export function runPlayerCorpsDekad(world, state, events = []) {
         if (!target) {
           corps.mission = "defend";
           corps.targetCity = null;
+          corps.lastStatus = "🛡️ 固守防线中";
         } else if (target.owner === player) {
           for (const other of state.corps) {
             if (other.id !== corps.id) other.cities = (other.cities || []).filter((ck) => ck !== tKey);
@@ -776,6 +865,7 @@ export function runPlayerCorpsDekad(world, state, events = []) {
           if (!corps.cities.includes(tKey)) corps.cities.push(tKey);
           corps.mission = "defend";
           corps.targetCity = null;
+          corps.lastStatus = `🎉 已克复「${cityNameV2(world, tKey)}」，转入固守`;
           events.push({
             turn: state.turn,
             kind: "system",
@@ -784,106 +874,139 @@ export function runPlayerCorpsDekad(world, state, events = []) {
             text: `🎉【${corps.name}】克复「${cityNameV2(world, tKey)}」，攻略使命告捷并已转入固守防线！`,
           });
         } else if (isHostileV2(state, player, target.owner)) {
-          const ongoingAtk = corpsArmies.filter((a) => a.targetCity === tKey && (a.stance === "attack" || a.stance === "besiege"));
+          // Resolve route (if blocked by intermediate enemy city, strike that blocking city first!)
+          const launchOptions = [];
+          for (const ck of corps.cities) {
+            const c = state.cities[ck];
+            if (!c || state.sieges?.[ck] || c.troops < 900) continue;
+            const resolved = resolveCorpsAttackRoute(world, state, ck, tKey);
+            if (!resolved) continue;
+            const sendAmt = Math.min(2800, Math.round((c.troops - MIN_GARRISON_LEAVE) * 0.78));
+            if (sendAmt < MIN_DISPATCH_TROOPS) continue;
+            launchOptions.push({ city: c, route: resolved.route, strikeKey: resolved.strikeKey, sendAmt });
+          }
+          launchOptions.sort((a, b) => a.route.length - b.route.length || b.sendAmt - a.sendAmt);
+
+          const primaryStrike = launchOptions[0]?.strikeKey || tKey;
+          const strikeCity = state.cities[primaryStrike];
+          const ongoingAtk = corpsArmies.filter((a) => (a.targetCity === primaryStrike || a.targetCity === tKey) && (a.stance === "attack" || a.stance === "besiege"));
           const ongoingTroops = ongoingAtk.reduce((s, a) => s + a.troops, 0);
-          const allowExtraColumn = ongoingAtk.length === 0 || (ongoingAtk.length < 2 && target.troops >= 1800);
-          if (allowExtraColumn && fac.grain >= 18) {
-            let bestLaunch = null;
-            for (const ck of corps.cities) {
-              const c = state.cities[ck];
-              if (!c || state.sieges?.[ck] || c.troops < 1300) continue;
-              if (!availableOfficersInCity(state, ck, player).length) continue;
-              const route = findRoadPath(world, state, player, ck, tKey, { allowEnemyEnd: true, maxHops: 4 });
-              if (!route) continue;
-              const sendAmt = Math.min(2400, Math.round((c.troops - MIN_GARRISON_LEAVE) * 0.72));
-              if (sendAmt + ongoingTroops < target.troops * 0.72) continue;
-              if (!bestLaunch || route.length < bestLaunch.route.length || sendAmt > bestLaunch.sendAmt) {
-                bestLaunch = { city: c, route, sendAmt };
-              }
-            }
-            if (bestLaunch) {
-              const grainCost = Math.max(8, Math.ceil(bestLaunch.sendAmt / 220) * 2 * Math.max(1, bestLaunch.route.length - 1));
-              if (fac.grain >= grainCost && launchCorpsArmy(world, state, corps, bestLaunch.city, tKey, "attack", bestLaunch.route, grainCost, events)) {
+          const combinedReady = launchOptions.reduce((s, o) => s + o.sendAmt, 0) + ongoingTroops;
+
+          if (fac.grain < 14) {
+            corps.lastStatus = "⚠️ 国家军粮不足，暂缓出兵";
+          } else if (!launchOptions.length) {
+            corps.lastStatus = ongoingAtk.length
+              ? `⚔️ 主力正围攻/进军「${cityNameV2(world, primaryStrike)}」`
+              : "🐎 辖城蓄兵集结中（满 900 兵即出击）";
+          } else if (ongoingAtk.length < 3 && (combinedReady >= (strikeCity?.troops || 1000) * 0.45 || launchOptions[0].sendAmt >= 650)) {
+            let launchedCount = 0;
+            for (const opt of launchOptions) {
+              if (corpsArmies.length + launchedCount >= maxCorpsArmies) break;
+              if (ongoingAtk.length + launchedCount >= 2 && ongoingTroops + opt.sendAmt >= (strikeCity?.troops || 1000) * 1.15) break;
+              const grainCost = Math.max(6, Math.ceil(opt.sendAmt / 260) * 2 * Math.max(1, opt.route.length - 1));
+              if (fac.grain < grainCost) break;
+              const stepNote = opt.strikeKey !== tKey ? `（开路先拔「${cityNameV2(world, opt.strikeKey)}」以图「${cityNameV2(world, tKey)}」）` : "";
+              const army = launchCorpsArmy(world, state, corps, opt.city, opt.strikeKey, "attack", opt.route, grainCost, events, {
+                customText: `🚩【${corps.name}】都督挥师出击：「${cityNameV2(world, opt.city.key)}」发兵 ${opt.sendAmt.toLocaleString()} 人直扑「${cityNameV2(world, opt.strikeKey)}」${stepNote}！`,
+              });
+              if (army) {
+                launchedCount += 1;
                 dispatchedThisTurn = true;
               }
-            } else if (state.turn % 3 === 0) {
-              // Concentrate troops from rear corps city to closest spearhead inside corps
-              const spearhead = corps.cities
-                .map((ck) => ({ ck, route: findRoadPath(world, state, player, ck, tKey, { allowEnemyEnd: true, maxHops: 4 }) }))
-                .filter((x) => x.route)
-                .sort((a, b) => a.route.length - b.route.length)[0]?.ck;
-              if (spearhead) {
-                const donor = corps.cities
-                  .map((ck) => state.cities[ck])
-                  .filter((c) => c && c.key !== spearhead && !state.sieges?.[c.key] && c.troops >= 1550)
-                  .sort((a, b) => b.troops - a.troops)
-                  .find((c) => findRoadPath(world, state, player, c.key, spearhead, { allowEnemyEnd: false }));
-                if (donor && fac.grain >= 10) {
-                  const route = findRoadPath(world, state, player, donor.key, spearhead, { allowEnemyEnd: false });
-                  const amt = clamp(donor.troops - 1000, 400, 700);
-                  donor.troops -= amt;
-                  fac.grain -= 6;
-                  const convoy = createArmyRecord(world, state, {
-                    faction: player,
-                    corpsId: corps.id,
-                    from: donor.key,
-                    route,
-                    officerKey: null,
-                    escortName: `${corps.name}调兵`,
-                    troops: amt,
-                    troopType: donor.troopType,
-                    stance: "reinforce",
-                    formation: "changshe",
-                  });
-                  state.armies.push(convoy);
-                  events.push({
-                    turn: state.turn,
-                    kind: "order",
-                    faction: player,
-                    text: `🚩【${corps.name}】前线集结：「${cityNameV2(world, donor.key)}」调拨 ${amt.toLocaleString()} 兵力赶赴「${cityNameV2(world, spearhead)}」准备攻城。`,
-                  });
-                }
+            }
+            corps.lastStatus = launchedCount > 0
+              ? `⚔️ 已发兵 ${launchedCount} 路攻打「${cityNameV2(world, primaryStrike)}」`
+              : "⚠️ 辖区暂无空闲武将可领兵，请输送武将";
+          } else if (ongoingAtk.length) {
+            corps.lastStatus = `⚔️ 主力正围攻/进军「${cityNameV2(world, primaryStrike)}」`;
+          } else {
+            // Concentrate troops from rear corps city to closest spearhead inside corps
+            corps.lastStatus = `🐎 集结兵马准备攻打「${cityNameV2(world, primaryStrike)}」`;
+            const spearhead = launchOptions[0]?.city?.key;
+            if (spearhead && state.turn % 2 === 0) {
+              const donor = corps.cities
+                .map((ck) => state.cities[ck])
+                .filter((c) => c && c.key !== spearhead && !state.sieges?.[c.key] && c.troops >= 1300)
+                .sort((a, b) => b.troops - a.troops)
+                .find((c) => findRoadPath(world, state, player, c.key, spearhead, { allowEnemyEnd: false }));
+              if (donor && fac.grain >= 10) {
+                const route = findRoadPath(world, state, player, donor.key, spearhead, { allowEnemyEnd: false });
+                const amt = clamp(donor.troops - 850, 400, 750);
+                donor.troops -= amt;
+                fac.grain -= 6;
+                const convoy = createArmyRecord(world, state, {
+                  faction: player,
+                  corpsId: corps.id,
+                  from: donor.key,
+                  route,
+                  officerKey: null,
+                  escortName: `${corps.name}调兵`,
+                  troops: amt,
+                  troopType: donor.troopType,
+                  stance: "reinforce",
+                  formation: "changshe",
+                });
+                state.armies.push(convoy);
+                events.push({
+                  turn: state.turn,
+                  kind: "order",
+                  faction: player,
+                  text: `🚩【${corps.name}】前线集结：「${cityNameV2(world, donor.key)}」调拨 ${amt.toLocaleString()} 兵力赶赴「${cityNameV2(world, spearhead)}」准备攻城。`,
+                });
               }
             }
           }
+        } else {
+          corps.lastStatus = `🕊️ 目标「${cityNameV2(world, tKey)}」当前非敌对状态（停战/同盟）`;
         }
       } else if (corps.mission === "conquer_faction") {
         const tf = corps.targetFaction;
-        const rivalAlive = tf && Object.values(state.cities).some((c) => c.owner === tf);
-        if (!rivalAlive) {
+        const rivalCities = tf ? Object.values(state.cities).filter((c) => c.owner === tf) : [];
+        if (!rivalCities.length) {
           corps.mission = "defend";
           corps.targetFaction = null;
+          corps.lastStatus = "🎉 所讨敌藩已平，转入固守";
           events.push({
             turn: state.turn,
             kind: "system",
             faction: player,
             text: `🎉【${corps.name}】所讨敌藩已灭，军团顺利转入固守防线！`,
           });
-        } else if (isHostileV2(state, player, tf) && fac.grain >= 20) {
+        } else if (isHostileV2(state, player, tf) && fac.grain >= 14) {
           let best = null;
           for (const ck of corps.cities) {
             const c = state.cities[ck];
-            if (!c || state.sieges?.[ck] || c.troops < 1450) continue;
-            if (!availableOfficersInCity(state, ck, player).length) continue;
-            for (const target of Object.values(state.cities)) {
-              if (target.owner !== tf) continue;
-              const route = findRoadPath(world, state, player, ck, target.key, { allowEnemyEnd: true, maxHops: 2 });
-              if (!route) continue;
-              const alreadyAtk = corpsArmies.some((a) => a.targetCity === target.key);
-              if (alreadyAtk) continue;
-              const sendAmt = Math.min(2400, Math.round((c.troops - MIN_GARRISON_LEAVE) * 0.72));
-              if (sendAmt < target.troops * 0.82) continue;
-              const score = sendAmt - target.troops - route.length * 120;
-              if (!best || score > best.score) best = { city: c, target, route, sendAmt, score };
+            if (!c || state.sieges?.[ck] || c.troops < 950) continue;
+            const sendAmt = Math.min(2800, Math.round((c.troops - MIN_GARRISON_LEAVE) * 0.78));
+            if (sendAmt < MIN_DISPATCH_TROOPS) continue;
+            for (const target of rivalCities) {
+              const resolved = resolveCorpsAttackRoute(world, state, ck, target.key);
+              if (!resolved) continue;
+              const strikeCity = state.cities[resolved.strikeKey];
+              if (!strikeCity) continue;
+              const alreadyAtk = corpsArmies.filter((a) => a.targetCity === resolved.strikeKey).length;
+              if (alreadyAtk >= 2) continue;
+              const score = sendAmt - strikeCity.troops * 0.65 - resolved.route.length * 160;
+              if (!best || score > best.score) best = { city: c, target: strikeCity, route: resolved.route, sendAmt, score };
             }
           }
           if (best) {
-            const grainCost = Math.max(8, Math.ceil(best.sendAmt / 220) * 2 * Math.max(1, best.route.length - 1));
+            const grainCost = Math.max(6, Math.ceil(best.sendAmt / 260) * 2 * Math.max(1, best.route.length - 1));
             if (fac.grain >= grainCost) {
-              launchCorpsArmy(world, state, corps, best.city, best.target.key, "attack", best.route, grainCost, events);
-              dispatchedThisTurn = true;
+              const army = launchCorpsArmy(world, state, corps, best.city, best.target.key, "attack", best.route, grainCost, events);
+              if (army) {
+                corps.lastStatus = `⚔️ 正在征讨攻打「${cityNameV2(world, best.target.key)}」`;
+                dispatchedThisTurn = true;
+              } else {
+                corps.lastStatus = "⚠️ 辖区暂无空闲武将，请输送武将";
+              }
             }
+          } else {
+            corps.lastStatus = corpsArmies.length ? "⚔️ 正在前线征讨敌藩中" : "🐎 整军蓄锐待机出击";
           }
+        } else {
+          corps.lastStatus = fac.grain < 14 ? "⚠️ 军粮不足，暂缓征讨" : "🕊️ 目标势力当前停战/同盟中";
         }
       } else if (corps.mission === "defend" && state.turn % 3 === 0) {
         const weakBorder = corps.cities

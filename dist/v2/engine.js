@@ -1766,6 +1766,13 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
   next.turn += 1;
   next.edictCooldown = Math.max(0, (next.edictCooldown || 0) - 1);
   next.doctrineCooldown = Math.max(0, (next.doctrineCooldown || 0) - 1);
+  // Auto-expire unclicked tactical/duel offers when player keeps advancing turns (zero blocking!)
+  if (next.pendingTacticalBattle && (next.turn - (next.pendingTacticalBattle.turn ?? 0)) >= 2) {
+    next.pendingTacticalBattle = null;
+  }
+  if (next.pendingDuel && (next.turn - (next.pendingDuel.turn ?? 0)) >= 2) {
+    next.pendingDuel = null;
+  }
   const events = [];
 
   tickOfficerTransfers(world, next, events);
@@ -2050,8 +2057,8 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
     recordHistorySnapshot(world, next);
   }
 
-  // 4.5 Prompt optional interactive Tactical Battle on major player engagements/sieges in live play
-  if (allowTacticalPrompt && next.tacticalMode !== "auto" && !next.pendingTacticalBattle && !next.pendingEvent && !next.pendingDuel && !next.pendingEnvoy) {
+  // 4.5 Offer non-blocking Tactical Battle notice ONLY for genuinely decisive battles (with 12-dekad cooldown)
+  if (allowTacticalPrompt && next.tacticalMode !== "auto" && !next.pendingTacticalBattle && (next.turn - (next.lastTacticalPromptTurn ?? -20)) >= 12) {
     const newMajorSiege = events.find((e) => (
       e.kind === "siege_start"
       && e.city
@@ -2060,17 +2067,23 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
     ));
     if (newMajorSiege) {
       const spec = buildTacticalBattleSpec(world, next, { kind: "siege", cityKey: newMajorSiege.city });
-      if (spec && spec.playerSide.troops >= 450 && spec.enemySide.troops >= 350) {
+      if (spec && spec.playerSide.troops >= 900 && spec.enemySide.troops >= 750) {
+        spec.turn = next.turn;
         next.pendingTacticalBattle = spec;
+        next.lastTacticalPromptTurn = next.turn;
       }
     }
     if (!next.pendingTacticalBattle) {
-      const pEngaged = next.armies.find((a) => a.faction === next.player && a.stance === "engaged" && a.engagedWith && a.troops >= 500);
+      const pEngaged = next.armies.find((a) => a.faction === next.player && a.stance === "engaged" && a.engagedWith && a.troops >= 950);
       if (pEngaged) {
-        const foe = next.armies.find((x) => x.id === pEngaged.engagedWith && x.troops >= 450);
+        const foe = next.armies.find((x) => x.id === pEngaged.engagedWith && x.troops >= 800);
         if (foe) {
           const spec = buildTacticalBattleSpec(world, next, { kind: "field", playerArmyId: pEngaged.id, enemyArmyId: foe.id });
-          if (spec) next.pendingTacticalBattle = spec;
+          if (spec) {
+            spec.turn = next.turn;
+            next.pendingTacticalBattle = spec;
+            next.lastTacticalPromptTurn = next.turn;
+          }
         }
       }
     }
@@ -2286,4 +2299,13 @@ export function resolvePendingTacticalBattle(world, state, result = null) {
   const resolved = applyTacticalBattleOutcome(world, next, spec, outcome);
   checkOutcome(resolved);
   return resolved;
+}
+
+export function dismissPendingNotice(state, kind) {
+  const next = ensureV7State(structuredClone(state));
+  if (kind === "event") next.pendingEvent = null;
+  else if (kind === "envoy") next.pendingEnvoy = null;
+  else if (kind === "duel") next.pendingDuel = null;
+  else if (kind === "tactical") next.pendingTacticalBattle = null;
+  return next;
 }

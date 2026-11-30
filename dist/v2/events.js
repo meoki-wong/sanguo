@@ -793,7 +793,8 @@ export function maybeTriggerEvent(world, state, events = []) {
     } else {
       triggered.push(def.id);
     }
-    state.nextEventAllowedTurn = state.turn + 15;
+    state.nextEventAllowedTurn = state.turn + 27;
+    state.envoyCooldown = Math.max(state.envoyCooldown || 0, state.turn + 21);
 
     const bodyText = typeof def.text === "function" ? def.text(world, state) : def.text;
     state.pendingEvent = {

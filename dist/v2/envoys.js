@@ -47,7 +47,7 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
   ensureV7State(state);
   if (state.outcome !== "ongoing") return null;
   if (state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) return null;
-  if ((state.turn || 0) < 6) return null;
+  if ((state.turn || 0) < 12) return null;
   if ((state.envoyCooldown || 0) > state.turn) return null;
 
   const player = state.player;
@@ -68,9 +68,9 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
 
   if (!rivals.length) return null;
 
-  // Pick one contextually compelling envoy situation
+  // Pick one contextually compelling envoy situation (gentle pacing, never spams)
   const roll = hashStr(`envoy:${state.year}:${state.turn}:${pStats.count}`) % 100;
-  if (roll >= 62) return null; // Natural rhythm: ~1 envoy every 15-24 dekads
+  if (roll >= 34) return null;
 
   // 1. Weakened hostile neighbor begging for peace + tribute
   const weakFoe = rivals
@@ -110,7 +110,8 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
       ],
     };
     state.pendingEnvoy = envoy;
-    state.envoyCooldown = state.turn + 15;
+    state.envoyCooldown = state.turn + 30;
+    state.nextEventAllowedTurn = Math.max(state.nextEventAllowedTurn || 0, state.turn + 21);
     events.push({ turn: state.turn, kind: "diplomacy", faction: player, text: `🕊️ 外交使节：「${weakFoe.name}」遣使入府乞和，请主公亲见裁夺！` });
     return envoy;
   }
@@ -147,7 +148,8 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
       ],
     };
     state.pendingEnvoy = envoy;
-    state.envoyCooldown = state.turn + 15;
+    state.envoyCooldown = state.turn + 30;
+    state.nextEventAllowedTurn = Math.max(state.nextEventAllowedTurn || 0, state.turn + 21);
     events.push({ turn: state.turn, kind: "diplomacy", faction: player, text: `🔥 敌使压境：「${strongFoe.name}」遣傲使索贡，请主公定夺！` });
     return envoy;
   }
@@ -191,7 +193,8 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
       ],
     };
     state.pendingEnvoy = envoy;
-    state.envoyCooldown = state.turn + 15;
+    state.envoyCooldown = state.turn + 30;
+    state.nextEventAllowedTurn = Math.max(state.nextEventAllowedTurn || 0, state.turn + 21);
     events.push({ turn: state.turn, kind: "diplomacy", faction: player, text: `🤝 秘使来访：「${partner.name}」遣使求结攻守同盟，请主公裁决！` });
     return envoy;
   }
@@ -228,7 +231,8 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
     ],
   };
   state.pendingEnvoy = envoy;
-  state.envoyCooldown = state.turn + 15;
+  state.envoyCooldown = state.turn + 30;
+  state.nextEventAllowedTurn = Math.max(state.nextEventAllowedTurn || 0, state.turn + 21);
   events.push({ turn: state.turn, kind: "diplomacy", faction: player, text: `💰 边关使节：「${tradePartner.name}」遣商使请求互市通好！` });
   return envoy;
 }

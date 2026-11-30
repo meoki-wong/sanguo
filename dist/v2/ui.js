@@ -19,7 +19,7 @@ import {
   claimMissionReward, clearSupplyLink, computeCourtBonuses, computeOfficerSatisfaction,
   computeRegionalGovernorBonus, computeThreats, countControlledAndVassalCities, createCorps,
   createGameV2, demandVassalage, demolishFort, deserializeStateV2, disbandCorps,
-  dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree, eraByYearV2,
+  dismissCabinetProposal, dismissPendingNotice, dispatchArmy, dispatchEmergencyReinforce, enactDecree, eraByYearV2,
   estimateFactionEconomy, evaluateDeal, evaluateVassalDemand, executeDiplomacy, executeSpyOp,
   factionDoctrineFor, factionNameV2, factionSummary, forecastDispatch, getCorpsForCity,
   getOfficersInCorps, getPlayerRegions, getPlayerVassals, getSpyInCity, grantTreasure, hasDecree,
@@ -216,40 +216,71 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   function renderOnboarding() {
     const el = $("v2-onboarding");
     if (!el) return;
-    let done = false;
-    try { done = localStorage.getItem(ONBOARD_KEY) === "1"; } catch { /* ignore */ }
-    if (done) {
-      el.hidden = true;
-      el.innerHTML = "";
+    // Never auto-popup onboarding card on startup — keep viewport clean and uncluttered
+    el.hidden = true;
+    el.innerHTML = "";
+  }
+
+  function renderPendingDock(state) {
+    const dock = $("v2-pending-dock");
+    if (!dock) return;
+    const pills = [];
+    if (state.pendingTacticalBattle) {
+      const tb = state.pendingTacticalBattle;
+      pills.push({
+        kind: "tactical",
+        label: `⚔️ ${tb.location || "前线"}决战 · 亲临督战`,
+        dismissLabel: "略过",
+      });
+    }
+    if (state.pendingEvent) {
+      pills.push({
+        kind: "event",
+        label: `${state.pendingEvent.icon || "📜"} ${state.pendingEvent.title} · 点击定夺`,
+        dismissLabel: "×",
+      });
+    }
+    if (state.pendingEnvoy) {
+      pills.push({
+        kind: "envoy",
+        label: `${state.pendingEnvoy.icon || "🤝"} ${state.pendingEnvoy.fromName}遣使 · 接见`,
+        dismissLabel: "×",
+      });
+    }
+    if (state.pendingDuel) {
+      pills.push({
+        kind: "duel",
+        label: "⚔️ 阵前斗将挑阵 · 应战",
+        dismissLabel: "×",
+      });
+    }
+    if (!pills.length) {
+      dock.hidden = true;
+      dock.innerHTML = "";
       return;
     }
-    const steps = [
-      { t: "1/3 · 先固农商再兴兵", d: "点击己方城池可直接在顶部扩建农垦/市肆或立即征兵，点击「军机处」可一揽子朱批准奏与发动势力国运。" },
-      { t: "2/3 · 委任军团与地方州牧", d: "在「朝堂 → 军团州牧」拜将都督与州牧后，军团会自动调将、攻城与驰援，主公只需把控宏观大势。" },
-      { t: "3/3 · 活沙盘图层与推演", d: "左下角可切换「军团」「繁荣」「粮道」图层，点击「▶ 推演」顺畅推进，重大战果与名将对决将以卷轴/单挑呈现。" },
-    ];
-    const cur = steps[onboardStep] || steps[0];
-    el.hidden = false;
-    el.innerHTML = `
-      <div class="v2-row-top">
-        <strong style="color:var(--gold)">📜 初临九州指南（${esc(cur.t)}）</strong>
-        <button type="button" class="v2-btn quiet" id="onboard-skip" style="padding:0.15rem 0.45rem;font-size:0.7rem">跳过</button>
-      </div>
-      <p class="v2-muted" style="margin:0">${esc(cur.d)}</p>
-      <div style="display:flex;justify-content:flex-end;gap:0.4rem">
-        ${onboardStep < steps.length - 1
-          ? `<button type="button" class="v2-btn secondary" id="onboard-next">下一步 →</button>`
-          : `<button type="button" class="v2-btn primary" id="onboard-finish">开始经略九州</button>`}
-      </div>`;
-    const finish = () => {
-      try { localStorage.setItem(ONBOARD_KEY, "1"); } catch { /* ignore */ }
-      el.hidden = true;
-    };
-    $("onboard-skip")?.addEventListener("click", finish);
-    $("onboard-finish")?.addEventListener("click", finish);
-    $("onboard-next")?.addEventListener("click", () => {
-      onboardStep += 1;
-      renderOnboarding();
+    dock.hidden = false;
+    // Show at most 2 compact non-blocking pills at once so map stays ultra-clean
+    dock.innerHTML = pills.slice(0, 2).map((p) => `
+      <div class="v2-pending-pill">
+        <button type="button" class="v2-pending-open" data-open-pending="${p.kind}">${esc(p.label)}</button>
+        <button type="button" class="v2-pending-dismiss" data-dismiss-pending="${p.kind}" title="忽略此条急报">${esc(p.dismissLabel)}</button>
+      </div>`).join("");
+
+    dock.querySelectorAll("[data-open-pending]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.openPending;
+        if (k === "tactical") renderTacticalDialog();
+        else if (k === "event") renderEventDialog();
+        else if (k === "envoy") renderEnvoyDialog();
+        else if (k === "duel") renderDuelDialog();
+      });
+    });
+    dock.querySelectorAll("[data-dismiss-pending]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.dismissPending;
+        applyCommand((s) => dismissPendingNotice(s, k));
+      });
     });
   }
 
@@ -358,7 +389,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   function renderAlerts(state) {
     const strip = $("v2-alert-strip");
     if (!strip) return;
-    const threats = computeThreats(world, state).slice(0, 3);
+    // Only show genuine active emergencies (siege or incoming hostile army — never spam passive border alerts)
+    const threats = computeThreats(world, state)
+      .filter((t) => t.kind === "siege" || t.kind === "marching")
+      .slice(0, 1);
     if (!threats.length) {
       strip.hidden = true;
       strip.innerHTML = "";
@@ -370,10 +404,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       if (t.kind === "siege") {
         return `<button type="button" class="v2-alert-pill" data-focus-city="${esc(t.to)}">🔥 ${esc(cName)}正遭围攻！</button>`;
       }
-      if (t.kind === "marching") {
-        return `<button type="button" class="v2-alert-pill" data-focus-city="${esc(t.to)}">⚠️ ${esc(t.officerName)} ${t.troops.toLocaleString()}人逼近${esc(cName)} (${t.etaDekads}旬)</button>`;
-      }
-      return `<button type="button" class="v2-alert-pill" data-focus-city="${esc(t.to)}">🚩 ${esc(cName)}边防吃紧（邻敌${t.troops.toLocaleString()}）</button>`;
+      return `<button type="button" class="v2-alert-pill" data-focus-city="${esc(t.to)}">⚠️ ${esc(t.officerName)}逼近${esc(cName)} (${t.etaDekads}旬)</button>`;
     }).join("");
 
     strip.querySelectorAll("[data-focus-city]").forEach((btn) => {
@@ -1957,9 +1988,15 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         .filter((o) => o.faction === state.player && !o.capturedBy)
         .sort((a, b) => (b.command * 1.2 + b.might + b.governance * 0.4) - (a.command * 1.2 + a.might + a.governance * 0.4));
       const cmdCandidates = allOfficers.filter((o) => !usedCommanders.has(o.key));
+      const ownBorderNeighbors = new Set();
+      for (const oc of ownCities) {
+        for (const nb of cityByKey(world, oc.key)?.links || []) {
+          if (state.cities[nb]?.owner !== state.player) ownBorderNeighbors.add(nb);
+        }
+      }
       const enemyCities = Object.values(state.cities)
         .filter((c) => isHostileV2(state, state.player, c.owner))
-        .sort((a, b) => a.troops - b.troops);
+        .sort((a, b) => Number(ownBorderNeighbors.has(b.key)) - Number(ownBorderNeighbors.has(a.key)) || a.troops - b.troops);
       const hostileFactions = Object.values(state.factions).filter(
         (f) => f.key !== state.player && isHostileV2(state, state.player, f.key)
           && Object.values(state.cities).some((c) => c.owner === f.key),
@@ -1985,7 +2022,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       const corpsTargetSelect = (idAttr, dataAttr, missionId, curCity, curFac, curSup) => {
         if (missionId === "conquer_city") {
           return `<select class="v2-select" ${idAttr ? `id="${idAttr}"` : ""} ${dataAttr ? `${dataAttr}` : ""}>
-            ${enemyCities.map((c) => `<option value="${esc(c.key)}" ${curCity === c.key ? "selected" : ""}>攻打 ${esc(cityNameV2(world, c.key))}（${esc(factionNameV2(world, state, c.owner))}·${c.troops}人）</option>`).join("")}
+            ${enemyCities.map((c) => `<option value="${esc(c.key)}" ${curCity === c.key ? "selected" : ""}>攻打 ${esc(cityNameV2(world, c.key))}${ownBorderNeighbors.has(c.key) ? "·接壤" : ""}（${esc(factionNameV2(world, state, c.owner))}·${c.troops}人）</option>`).join("")}
           </select>`;
         }
         if (missionId === "conquer_faction") {
@@ -2028,6 +2065,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
               ${corpsTargetSelect("", `data-corps-target="${esc(co.id)}"`, co.mission, co.targetCity, co.targetFaction, co.supplyToCity)}
               <button type="button" class="v2-btn secondary" data-save-corps="${esc(co.id)}" style="padding:0.32rem 0.6rem">保存方针</button>
             </div>
+            ${co.lastStatus ? `<div class="v2-muted" style="font-size:0.74rem;color:var(--gold)">军情动向：${esc(co.lastStatus)}</div>` : ""}
             <div style="display:flex;flex-wrap:wrap;gap:0.3rem;align-items:center">
               <span class="v2-muted" style="font-size:0.72rem">辖区：</span>
               ${(co.cities || []).map((ck) => `
@@ -3795,16 +3833,13 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     const state = getState();
     renderTopbar(state);
     renderAlerts(state);
+    renderPendingDock(state);
     renderMissionStrip(state);
     renderInspector(state);
     renderDirectOrderBar();
     mapApi.render(state, { city: selectedCity, armyId: selectedArmyId, edgeKey: selectedEdge?.edgeKey || null, overlay: overlayMode });
     if ($("court-dialog")?.open) renderCourtDialog();
     if ($("cabinet-dialog")?.open) renderCabinetDialog();
-    if (state.pendingTacticalBattle) renderTacticalDialog();
-    else if (state.pendingEvent) renderEventDialog();
-    else if (state.pendingEnvoy) renderEnvoyDialog();
-    else if (state.pendingDuel) renderDuelDialog();
     checkOutcomeDialog(state);
   }
 
@@ -3834,26 +3869,19 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   });
 
   document.querySelectorAll("[data-close]").forEach((btn) => {
-    btn.addEventListener("click", () => closeDialogSafe($(btn.dataset.close)));
+    btn.addEventListener("click", () => {
+      if (btn.dataset.close === "tactical-dialog") destroyTacticalCtrl();
+      closeDialogSafe($(btn.dataset.close));
+    });
   });
 
-  $("event-dialog")?.addEventListener("cancel", (ev) => {
-    if (getState().pendingEvent) ev.preventDefault();
-  });
-  $("duel-dialog")?.addEventListener("cancel", (ev) => {
-    if (getState().pendingDuel) ev.preventDefault();
-  });
-  $("envoy-dialog")?.addEventListener("cancel", (ev) => {
-    if (getState().pendingEnvoy) ev.preventDefault();
-  });
-  $("tactical-dialog")?.addEventListener("cancel", (ev) => {
-    if (getState().pendingTacticalBattle) ev.preventDefault();
-  });
-
-  for (const dlgId of ["court-dialog", "cabinet-dialog", "menu-dialog", "battle-dialog", "outcome-dialog"]) {
+  for (const dlgId of ["court-dialog", "cabinet-dialog", "menu-dialog", "battle-dialog", "outcome-dialog", "event-dialog", "envoy-dialog", "duel-dialog", "tactical-dialog"]) {
     const dlg = $(dlgId);
     dlg?.addEventListener("click", (ev) => {
-      if (ev.target === dlg) closeDialogSafe(dlg);
+      if (ev.target === dlg) {
+        if (dlgId === "tactical-dialog") destroyTacticalCtrl();
+        closeDialogSafe(dlg);
+      }
     });
   }
 

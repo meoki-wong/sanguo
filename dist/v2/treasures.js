@@ -424,7 +424,7 @@ export function maybeTriggerDuel(world, state, armyA, armyB, events = [], { forc
   const player = state?.player;
   if (!player || state.pendingDuel) return null;
   if (armyA.faction !== player && armyB.faction !== player) return null;
-  if (!force && (state.turn - (state.lastDuelTurn ?? -10)) < 6) return null;
+  if (!force && (state.turn - (state.lastDuelTurn ?? -20)) < 18) return null;
 
   const pArmy = armyA.faction === player ? armyA : armyB;
   const eArmy = armyA.faction === player ? armyB : armyA;

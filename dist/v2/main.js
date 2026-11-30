@@ -184,39 +184,32 @@ async function boot() {
     if (!flowing || state.outcome !== "ongoing") return;
     flowTimer = setTimeout(() => {
       if (!flowing || state.outcome !== "ongoing") return;
-      if (document.querySelector("dialog[open]") || state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) {
+      if (document.querySelector("dialog[open]")) {
         stopFlow();
         return;
       }
       const evs = stepOneDekad();
-      if (state.outcome !== "ongoing" || state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) {
-        const reason = state.pendingTacticalBattle
-          ? `⚔️ 关键会战：「${state.pendingTacticalBattle.title}」`
-          : state.pendingEvent
-            ? `📜 时局重大抉择：「${state.pendingEvent.title}」`
-            : state.pendingEnvoy
-              ? `🤝 异邦使节觐见：「${state.pendingEnvoy.title}」`
-              : state.pendingDuel ? "⚔️ 阵前名将挑阵，请主公定夺！" : "";
-        stopFlow(reason);
+      if (state.outcome !== "ongoing") {
+        stopFlow();
         return;
       }
       const pauseMode = state.autoPauseMode || "major";
       let hotEv = null;
       if (pauseMode === "all") {
         hotEv = evs.find((e) => (
-          e.kind === "dilemma"
-          || (["capture", "field_battle", "trap", "siege_start", "supply_cut", "battle_art"].includes(e.kind)
-            && (e.faction === state.player || e.participants?.includes(state.player)))
+          ["capture", "field_battle", "trap", "siege_start", "supply_cut"].includes(e.kind)
+          && (e.faction === state.player || e.participants?.includes(state.player))
         ));
       } else if (pauseMode === "major") {
+        // Only pause on genuine critical player city capture/loss (never interrupt for notices/events/skirmishes)
         hotEv = evs.find((e) => (
-          e.kind === "dilemma"
-          || (e.kind === "capture" && (e.faction === state.player || e.participants?.includes(state.player)))
-          || (e.kind === "siege_start" && state.cities[e.city]?.owner === state.player)
+          e.kind === "capture"
+          && e.participants?.includes(state.player)
+          && e.faction !== state.player
         ));
       }
       if (hotEv) {
-        stopFlow(`⚠️ 自动暂停：${hotEv.text}`);
+        stopFlow(`⚠️ 紧急军情：${hotEv.text}`);
         return;
       }
       scheduleNextFlowTick();
@@ -228,7 +221,7 @@ async function boot() {
       stopFlow();
       return;
     }
-    if (state.outcome !== "ongoing" || document.querySelector("dialog[open]") || state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) return;
+    if (state.outcome !== "ongoing" || document.querySelector("dialog[open]")) return;
     flowing = true;
     syncFlowUi();
     scheduleNextFlowTick(160);
@@ -236,26 +229,6 @@ async function boot() {
 
   function stepOneDekad() {
     if (state.outcome !== "ongoing") return [];
-    if (state.pendingTacticalBattle) {
-      stopFlow();
-      ui.renderTacticalDialog?.();
-      return [];
-    }
-    if (state.pendingEvent) {
-      stopFlow();
-      ui.renderEventDialog?.();
-      return [];
-    }
-    if (state.pendingEnvoy) {
-      stopFlow();
-      ui.renderEnvoyDialog?.();
-      return [];
-    }
-    if (state.pendingDuel) {
-      stopFlow();
-      ui.renderDuelDialog?.();
-      return [];
-    }
     const prev = state;
     const next = advanceDekad(world, state, { allowTacticalPrompt: true });
     setState(next);
@@ -267,32 +240,18 @@ async function boot() {
     sound?.play?.(hasCapture ? "capture" : hasTrap ? "fire" : hasBattle ? "siege" : "turn");
 
     const epicEv = evs.find((e) => (
-      ["capture", "battle_art", "duel", "vassal", "mission_done", "doctrine"].includes(e.kind)
+      ["capture", "vassal"].includes(e.kind)
       && (!e.faction || e.faction === next.player || e.participants?.includes(next.player))
     ));
     if (epicEv) ui.showEpicBanner?.(epicEv);
 
-    const topEv = evs.find((e) => e.kind === "dilemma" || e.kind === "capture")
-      || evs.find((e) => e.kind === "battle_art" || e.kind === "duel" || e.kind === "trap" || e.kind === "field_battle")
-      || evs.find((e) => e.kind === "siege_start" || e.kind === "supply_cut" || e.kind === "vassal" || e.kind === "mission_done")
+    const topEv = evs.find((e) => e.kind === "capture" || e.kind === "vassal")
+      || evs.find((e) => e.kind === "siege_start" || e.kind === "supply_cut" || e.kind === "mission_done")
       || evs[0];
     if (topEv) ui.showTicker(topEv.text);
 
     ui.renderAll();
     mapApi.playTurnAnimation(prev, next, evs);
-    if (next.pendingTacticalBattle) {
-      stopFlow();
-      ui.renderTacticalDialog?.();
-    } else if (next.pendingEvent) {
-      stopFlow();
-      ui.renderEventDialog?.();
-    } else if (next.pendingEnvoy) {
-      stopFlow();
-      ui.renderEnvoyDialog?.();
-    } else if (next.pendingDuel) {
-      stopFlow();
-      ui.renderDuelDialog?.();
-    }
     return evs;
   }
 
@@ -381,18 +340,9 @@ async function boot() {
 
   syncFlowUi();
 
-  // Initial selection on player's capital / first city
+  // Initial selection on player's capital / first city (never auto-hijack screen with popups on boot)
   const firstPlayerCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;
   ui.selectCity(firstPlayerCity, { expandMobile: false, focusMap: false });
-  if (state.pendingTacticalBattle) {
-    ui.renderTacticalDialog?.();
-  } else if (state.pendingEvent) {
-    ui.renderEventDialog?.();
-  } else if (state.pendingEnvoy) {
-    ui.renderEnvoyDialog?.();
-  } else if (state.pendingDuel) {
-    ui.renderDuelDialog?.();
-  }
 }
 
 boot();

@@ -20,7 +20,7 @@ import {
   claimMissionReward, clearSupplyLink, computeCourtBonuses, computeFactionPrestige,
   computeOfficerSatisfaction, computeReformBonuses, computeRegionalGovernorBonus, computeThreats,
   createCorps, createGameV2, demandVassalage, demolishFort, deserializeStateV2, disbandCorps,
-  dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
+  dismissCabinetProposal, dismissPendingNotice, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
   estimateFactionEconomy, evaluateCampaignMissions, evaluateDeal, evaluateVassalDemand,
   executeDiplomacy, executeSpyOp, factionDoctrineFor, findRoadPath, getCorpsForCity,
   getOfficersInCorps, getPlayerRegions, getPlayerVassals, getSpyInCity, grantTreasure, hasDecree,
@@ -1584,4 +1584,41 @@ test("7.0 关键战役可视化战术会战闭环、全局开关与旧档无缝�
   assert.equal(restored.pendingTacticalBattle, null);
   assert.equal(restored.tacticalMode, "major");
   assert.equal(restored.weatherFxEnabled, true);
+});
+
+test("7.0 委任军团首旬即主动出击（含远距破关开路）与非阻塞急报忽略", () => {
+  let st = createGameV2(world, 199, "cao");
+  const caoBorder = Object.values(st.cities).find((c) => (
+    c.owner === "cao"
+    && (world.cities.find((w) => w.key === c.key)?.links || []).some((nb) => st.cities[nb]?.owner !== "cao")
+  ));
+  assert.ok(caoBorder);
+  // Pick a deep inland enemy city (at least 2 hops away, behind a border enemy)
+  const adjEnemies = (world.cities.find((w) => w.key === caoBorder.key)?.links || [])
+    .filter((nb) => st.cities[nb]?.owner !== "cao");
+  const deepEnemy = Object.values(st.cities).find((c) => c.owner !== "cao" && !adjEnemies.includes(c.key));
+  assert.ok(deepEnemy);
+
+  const cmd = Object.values(st.officers).find((o) => o.faction === "cao" && !o.armyId);
+  st = createCorps(world, st, {
+    name: "先登突击军团",
+    commanderKey: cmd.key,
+    cityKeys: [caoBorder.key],
+    mission: "conquer_city",
+    targetCity: deepEnemy.key,
+  });
+
+  // Advance just 1 dekad — corps MUST proactively launch an attacking army (breaking through intermediate enemy if blocked!)
+  st = advanceDekad(world, st, { skipAi: true });
+  const corpsArmies = st.armies.filter((a) => a.faction === "cao" && a.corpsId && a.stance === "attack");
+  assert.ok(corpsArmies.length >= 1, "委任军团应在首旬即主动发兵出击");
+  assert.ok(st.corps[0].lastStatus && st.corps[0].lastStatus.includes("已发兵"));
+
+  // Non-blocking pending notice dismissal works cleanly
+  st.pendingEvent = { id: "test", title: "测试" };
+  st.pendingEnvoy = { id: "test", title: "测试" };
+  st = dismissPendingNotice(st, "event");
+  st = dismissPendingNotice(st, "envoy");
+  assert.equal(st.pendingEvent, null);
+  assert.equal(st.pendingEnvoy, null);
 });
