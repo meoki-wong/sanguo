@@ -46,12 +46,24 @@ import {
   recruitCityTroops, runPlayerCorpsDekad, runRegionalGovernorsMonthly, sendOfficerToCorps,
   setAutoPauseMode, smartAutoDispatch as smartAutoDispatchCore, updateCorps,
 } from "./delegation.js";
+import {
+  OFFICER_ARCHETYPES_V6, TREASURES_V6, awardRandomTreasure, computeOfficerSatisfaction,
+  grantTreasure, initTreasuresV6, lootOfficerTreasures, maybeTriggerDuel, officerArchetype,
+  officerTreasureBonus, resolveDuelChoice, revokeTreasure, tickOfficerSatisfactionMonthly,
+} from "./treasures.js";
+import {
+  FACTION_DOCTRINES_V6, activateFactionDoctrine, annexVassal, claimMissionReward,
+  countControlledAndVassalCities, demandVassalage, evaluateCampaignMissions, evaluateVassalDemand,
+  factionDoctrineFor, getPlayerVassals, initCampaignMissions, processVassalsMonthly,
+  releaseVassal,
+} from "./factions.js";
 
 export {
   MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE, activeTreaty, armyWorldPosition,
   availableOfficersInCity, canTransitCity, cityByKey, cityNameV2, computeMarchDekads,
   createArmyRecord, edgeDekadsRequired, edgeDistance, eraByYearV2, factionNameV2,
-  findRoadPath, forecastDispatch, initialEmperorCity, isHostileV2, returnOfficerHome,
+  findRoadPath, forecastDispatch, initialEmperorCity, isHostileV2, isVassalRelation,
+  returnOfficerHome,
 } from "./constants.js";
 export {
   buildFort, canBuildFort, castStratagem, cityBonds, demolishFort, enactDecree, ensurePhase2State,
@@ -70,7 +82,7 @@ export {
   launchCoordinatedAttack, planCoordinatedAttack, setSupplyLink,
 } from "./theater.js";
 export {
-  renderDiploMatrixHtml, renderPowerChartSvg, renderReplayMapSvg,
+  renderDiploMatrixHtml, renderHallOfFameHtml, renderPowerChartSvg, renderReplayMapSvg,
 } from "./chronicle.js";
 export {
   CITY_BUILDINGS_V4, CITY_TIERS_V4, COURT_OFFICES_V4, PRESTIGE_RANKS_V4, TAX_LEVELS_V4,
@@ -88,6 +100,15 @@ export {
   getPlayerRegions, previewCityRecruit, previewSmartDispatch, recallOfficerFromCorps,
   recruitCityTroops, sendOfficerToCorps, setAutoPauseMode, updateCorps,
 } from "./delegation.js";
+export {
+  OFFICER_ARCHETYPES_V6, TREASURES_V6, computeOfficerSatisfaction, grantTreasure, initTreasuresV6,
+  maybeTriggerDuel, officerArchetype, officerTreasureBonus, resolveDuelChoice, revokeTreasure,
+} from "./treasures.js";
+export {
+  FACTION_DOCTRINES_V6, activateFactionDoctrine, annexVassal, claimMissionReward,
+  countControlledAndVassalCities, demandVassalage, evaluateCampaignMissions, evaluateVassalDemand,
+  factionDoctrineFor, getPlayerVassals, initCampaignMissions, releaseVassal,
+} from "./factions.js";
 
 export const V2_VERSION = 2;
 
@@ -307,6 +328,8 @@ export function createGameV2(world, year, playerFaction, { difficulty = "standar
   };
   state.sealFaction = initialSealFaction(state, year);
   ensureV4State(state);
+  initTreasuresV6(state);
+  initCampaignMissions(world, state);
   spawnWanderingHeroes(world, state, []);
   refreshCabinetInbox(world, state);
   recordHistorySnapshot(world, state);
@@ -832,7 +855,12 @@ function awardMerit(state, officerKey, { merit = 0, win = false, defense = false
 
 function officerPowerMult(state, off, isSiege = false, isDef = false, terrain = "plain") {
   if (!off) return 1;
-  let m = 1 + (off.command - 65) * 0.0045 + (off.might - 65) * 0.0022;
+  const tb = officerTreasureBonus(state, off.key);
+  const sat = computeOfficerSatisfaction(state, off.key);
+  const doc = factionDoctrineFor(off.faction);
+  const cmdEff = off.command + tb.command;
+  const mightEff = off.might + tb.might;
+  let m = 1 + (cmdEff - 65) * 0.0045 + (mightEff - 65) * 0.0022;
   if (off.traits.includes("charisma")) m *= 1.07;
   if (off.traits.includes("fire") && (state.weather?.fireMult ?? 1) >= 1) m *= 1.1;
   if (off.traits.includes("cavalry") && terrain === "plain") m *= 1.08;
@@ -842,7 +870,12 @@ function officerPowerMult(state, off, isSiege = false, isDef = false, terrain = 
   if (off.awakenedTitle === "bulwark" && isDef) m *= 1.12;
   if (off.awakenedTitle === "grand_marshal") m *= 1.14;
   if (isSiege && off.awakenedTitle === "conqueror") m *= 1.12;
-  return clamp(m, 0.72, 1.65);
+  if (doc.id === "wu" && (terrain === "river" || off.traits.includes("navy"))) {
+    m *= (state.navalBuffUntil || 0) >= state.turn ? 1.24 : 1.15;
+  }
+  if (doc.id === "cavalry" && off.traits.includes("cavalry")) m *= 1.14;
+  m *= sat.combatMult;
+  return clamp(m, 0.72, 1.85);
 }
 
 function releaseArmyOfficers(state, army, preferredCityKey = null) {
@@ -872,6 +905,9 @@ function attemptCaptureOrReturn(state, offKey, victorFaction, cityKey, bonusProb
 
 function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } = {}) {
   const terrain = roadTerrain(a.from, a.to);
+  if (allowEngage && !a.engagedWith && !b.engagedWith && !state.pendingDuel) {
+    maybeTriggerDuel(world, state, a, b, events);
+  }
   const offA = a.officer ? state.officers[a.officer] : null;
   const offB = b.officer ? state.officers[b.officer] : null;
   const nameA = offA?.name || a.escortName || "我军";
@@ -1041,6 +1077,13 @@ function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } =
   winner.engageRounds = 0;
   loser.engagedWith = null;
   loser.engageRounds = 0;
+  if (winner.faction === state.player) {
+    state.doctrinePoints = clamp((state.doctrinePoints || 0) + 6, 0, 100);
+  }
+  if (factionDoctrineFor(winner.faction).id === "cavalry" && state.factions?.[winner.faction]) {
+    state.factions[winner.faction].treasury += 16;
+    state.factions[winner.faction].grain += 12;
+  }
   if (winner.stance === "engaged") {
     winner.stance = canTransitCity(state, winner.faction, winner.targetCity) ? "reinforce" : "attack";
   }
@@ -1174,6 +1217,8 @@ function transferCityOwnership(world, state, cityKey, winnerFaction, besiegerArm
   for (const defOff of [oldCmd, oldGov]) {
     if (defOff && state.officers[defOff]) {
       attemptCaptureOrReturn(state, defOff, winnerFaction, cityKey, lead?.ambushHitBonus ?? 0, events);
+      const captured = Boolean(state.officers[defOff]?.capturedBy === winnerFaction);
+      lootOfficerTreasures(state, defOff, winnerFaction, events, { force: captured });
     }
   }
   for (const o of Object.values(state.officers)) {
@@ -1648,13 +1693,15 @@ function planAiDekad(world, state) {
 
 export function checkOutcome(state) {
   let playerCities = 0;
+  let vassalCities = 0;
   let totalCities = 0;
   for (const c of Object.values(state.cities)) {
     totalCities += 1;
     if (c.owner === state.player) playerCities += 1;
+    else if (c.owner && state.vassals?.[c.owner]?.overlord === state.player) vassalCities += 1;
   }
   if (playerCities === 0) state.outcome = "defeat";
-  else if (playerCities === totalCities) state.outcome = "victory";
+  else if (playerCities + vassalCities >= totalCities) state.outcome = "victory";
   else state.outcome = "ongoing";
   return state.outcome;
 }
@@ -1672,6 +1719,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false }
   }
   next.turn += 1;
   next.edictCooldown = Math.max(0, (next.edictCooldown || 0) - 1);
+  next.doctrineCooldown = Math.max(0, (next.doctrineCooldown || 0) - 1);
   const events = [];
 
   tickOfficerTransfers(world, next, events);
@@ -1958,11 +2006,19 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false }
   // 5. Monthly governance, auto-governance, logistics links, hero spawns, coalition & Three Kingdoms climax (every 3 dekads)
   if (next.turn % 3 === 0) {
     next.dismissedCabinetIds = [];
+    next.doctrinePoints = clamp((next.doctrinePoints || 0) + 6, 0, 100);
+    if (factionDoctrineFor(next.player).id === "shu") {
+      for (const c of Object.values(next.cities)) {
+        if (c.owner === next.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 4, 0, 100);
+      }
+    }
     applyMonthlyGovernance(world, next, events);
     next = runAutoGovernanceMonthly(world, next, events, { dispatchEmergencyReinforce, resolveCaptive });
     runRegionalGovernorsMonthly(world, next, events);
+    processVassalsMonthly(world, next, events);
     processSupplyLinksMonthly(world, next, events);
     spawnWanderingHeroes(world, next, events);
+    tickOfficerSatisfactionMonthly(world, next, events);
     updateAntiHegemonCoalition(world, next, events);
     checkThreeKingdomsClimax(world, next, events);
     refreshCabinetInbox(world, next);
@@ -1987,6 +2043,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false }
     });
   }
 
+  evaluateCampaignMissions(world, next, events);
   checkOutcome(next);
   next.lastTurnEvents = events;
   next.events = [...next.events, ...events].slice(-80);
@@ -2100,5 +2157,7 @@ export function deserializeStateV2(world, raw) {
       restored.cities[ck].region = cityByKey(world, ck)?.region || "中原与淮北";
     }
   }
+  initTreasuresV6(restored);
+  initCampaignMissions(world, restored);
   return restored;
 }

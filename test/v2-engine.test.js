@@ -8,25 +8,29 @@ import {
 } from "../dist/v2/constants.js";
 import {
   AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, CORPS_MISSIONS, COURT_OFFICES_V4, EMPEROR_EDICTS_V3,
-  GOVERNOR_DIRECTIVES, OPENING_DEV_DEKADS, PRESTIGE_RANKS_V4, TAX_LEVELS_V4, WANDERING_HEROES_V3,
-  activeTreaty, advanceDekad, aiPersonalityFor, appointCourtOffice, appointRegionalGovernor,
-  approveAllCabinet, approveCabinetProposal, assignCityToCorps, availableOfficersInCity,
-  batchSetCityPolicy, bribeDefection, buildCabinetBriefings, buildFort, buildingBuildDekads,
-  buildingUpgradeCost, canBuildFort, castStratagem, checkSupplyLine, cityTierInfo,
-  clearSupplyLink, computeCourtBonuses, computeFactionPrestige, computeRegionalGovernorBonus,
-  computeThreats, createCorps, createGameV2, demolishFort, deserializeStateV2, disbandCorps,
-  dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
-  estimateFactionEconomy, evaluateDeal, executeDiplomacy, findRoadPath, getCorpsForCity,
-  getOfficersInCorps, getPlayerRegions, hasDecree, isHostileV2, issueImperialEdict,
-  launchCoordinatedAttack, layCityTrap, officerBattleArt, planCoordinatedAttack,
-  prestigeRankForFaction, previewCityRecruit, previewSmartDispatch, proposeDeal,
-  rankProgressForFaction, recallOfficerFromCorps, recruitCityTroops, recruitWanderingOfficer,
-  redirectArmy, refreshCabinetInbox, renderDiploMatrixHtml, renderPowerChartSvg,
-  renderReplayMapSvg, repairFort, resolveCaptive, resolveEventChoice, rewardOfficer,
-  sendOfficerToCorps, serializeStateV2, setAutoGovernance, setAutoPauseMode, setCityPolicy,
-  setCitySiegeDefense, setCityTroopType, setSupplyLink, setTaxLevel, smartAutoDispatch,
-  sowDiscord, stratagemCooldownLeft, transferOfficer, triggerArmyArt, updateCorps,
-  upgradeCityBuilding,
+  FACTION_DOCTRINES_V6, GOVERNOR_DIRECTIVES, OFFICER_ARCHETYPES_V6, OPENING_DEV_DEKADS,
+  PRESTIGE_RANKS_V4, TAX_LEVELS_V4, TREASURES_V6, WANDERING_HEROES_V3, activateFactionDoctrine,
+  activeTreaty, advanceDekad, aiPersonalityFor, annexVassal, appointCourtOffice,
+  appointRegionalGovernor, approveAllCabinet, approveCabinetProposal, assignCityToCorps,
+  availableOfficersInCity, batchSetCityPolicy, bribeDefection, buildCabinetBriefings, buildFort,
+  buildingBuildDekads, buildingUpgradeCost, canBuildFort, castStratagem, checkOutcome,
+  checkSupplyLine, cityTierInfo, claimMissionReward, clearSupplyLink, computeCourtBonuses,
+  computeFactionPrestige, computeOfficerSatisfaction, computeRegionalGovernorBonus,
+  computeThreats, createCorps, createGameV2, demandVassalage, demolishFort, deserializeStateV2,
+  disbandCorps, dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
+  estimateFactionEconomy, evaluateCampaignMissions, evaluateDeal, evaluateVassalDemand,
+  executeDiplomacy, factionDoctrineFor, findRoadPath, getCorpsForCity, getOfficersInCorps,
+  getPlayerRegions, getPlayerVassals, grantTreasure, hasDecree, initTreasuresV6, isHostileV2,
+  isVassalRelation, issueImperialEdict, launchCoordinatedAttack, layCityTrap, maybeTriggerDuel,
+  officerBattleArt, officerTreasureBonus, planCoordinatedAttack, prestigeRankForFaction,
+  previewCityRecruit, previewSmartDispatch, proposeDeal, rankProgressForFaction,
+  recallOfficerFromCorps, recruitCityTroops, recruitWanderingOfficer, redirectArmy,
+  refreshCabinetInbox, releaseVassal, renderDiploMatrixHtml, renderHallOfFameHtml,
+  renderPowerChartSvg, renderReplayMapSvg, repairFort, resolveCaptive, resolveDuelChoice,
+  resolveEventChoice, revokeTreasure, rewardOfficer, sendOfficerToCorps, serializeStateV2,
+  setAutoGovernance, setAutoPauseMode, setCityPolicy, setCitySiegeDefense, setCityTroopType,
+  setSupplyLink, setTaxLevel, smartAutoDispatch, sowDiscord, stratagemCooldownLeft,
+  transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "../dist/v2/engine.js";
 import { spawnWanderingHeroes } from "../dist/v2/arts.js";
 import { maybeTriggerEvent } from "../dist/v2/events.js";
@@ -1225,4 +1229,162 @@ test("5.0 地方州牧委任加成、月度自动农商基建/征兵与旧档兼
   assert.deepEqual(restored.governors, {});
   assert.equal(restored.autoPauseMode, "major");
   assert.equal(typeof restored.cities.xu.region, "string");
+});
+
+test("6.0 名器宝物授勋、收回与武将满意度觉醒", () => {
+  assert.equal(Object.keys(TREASURES_V6).length, 12);
+  assert.equal(Object.keys(OFFICER_ARCHETYPES_V6).length, 4);
+
+  let st = createGameV2(world, 199, "cao");
+  initTreasuresV6(st);
+  const owned = Object.values(st.treasures).filter((t) => t.ownerFaction === "cao");
+  assert.ok(owned.length >= 1, "开局应持有至少 1 件传世名器");
+
+  const tItem = owned[0];
+  const officer = Object.values(st.officers).find(
+    (o) => o.faction === "cao" && !o.capturedBy && o.name !== "曹操" && o.key !== tItem.holderKey && computeOfficerSatisfaction(st, o.key).score < 90,
+  ) || Object.values(st.officers).find((o) => o.faction === "cao" && !o.capturedBy && o.name !== "曹操" && o.key !== tItem.holderKey);
+  assert.ok(officer);
+  st.officers[officer.key].loyalty = 70;
+  const satBefore = computeOfficerSatisfaction(st, officer.key);
+
+  st = grantTreasure(st, tItem.id, officer.key);
+  const tb = officerTreasureBonus(st, officer.key);
+  assert.equal(tb.items.length >= 1, true);
+  assert.ok(tb.command + tb.might + tb.governance > 0);
+  const satAfter = computeOfficerSatisfaction(st, officer.key);
+  assert.ok(satAfter.score > satBefore.score, "赐宝后武将满意度应明显提升");
+
+  const loyBeforeRevoke = st.officers[officer.key].loyalty;
+  st = revokeTreasure(st, tItem.id);
+  assert.equal(st.treasures[tItem.id].holderKey, null);
+  assert.ok(st.officers[officer.key].loyalty < loyBeforeRevoke);
+});
+
+test("6.0 阵前名将单挑触发与应战/拒战结算", () => {
+  let st = createGameV2(world, 199, "cao");
+  st.factions.cao.grain = 400;
+  st.cities.xiapi.troops = 2800;
+  const caoAvail = availableOfficersInCity(st, "xiapi", "cao");
+  const targetEnemy = world.cities.find((c) => c.key === "xiapi").links.find((nb) => isHostileV2(st, "cao", st.cities[nb]?.owner)) || "beihai";
+  st = dispatchArmy(world, st, {
+    from: "xiapi",
+    to: targetEnemy,
+    officer: caoAvail[0].key,
+    troops: 1400,
+    troopType: st.cities.xiapi.troopType,
+  });
+  const enemyOff = Object.values(st.officers).find((o) => o.faction !== "cao" && !o.capturedBy && !o.armyId && o.might >= 80)
+    || Object.values(st.officers).find((o) => o.faction !== "cao" && !o.capturedBy && !o.armyId);
+  const enemyArmy = {
+    id: "army-duel-test",
+    faction: enemyOff.faction,
+    officer: enemyOff.key,
+    troops: 1300,
+    troopType: "cavalry",
+    from: targetEnemy,
+    to: "xiapi",
+    targetCity: "xiapi",
+    morale: 80,
+    rage: 0,
+  };
+  enemyOff.armyId = enemyArmy.id;
+  st.armies.push(enemyArmy);
+
+  const duelEvents = [];
+  const duel = maybeTriggerDuel(world, st, st.armies[0], enemyArmy, duelEvents, { force: true });
+  assert.ok(duel && st.pendingDuel);
+
+  const afterAccept = resolveDuelChoice(world, st, true);
+  assert.equal(afterAccept.pendingDuel, null);
+  assert.ok(afterAccept.events.some((e) => e.kind === "duel"));
+
+  const afterRefuse = resolveDuelChoice(world, st, false);
+  assert.equal(afterRefuse.pendingDuel, null);
+  assert.ok(afterRefuse.armies[0].morale < st.armies[0].morale);
+});
+
+test("6.0 势力专属国运机制与四阶段史诗主线任务领赏", () => {
+  assert.equal(Object.keys(FACTION_DOCTRINES_V6).length, 5);
+  assert.equal(factionDoctrineFor("cao").id, "wei");
+  assert.equal(factionDoctrineFor("ce").id, "wu");
+  assert.equal(factionDoctrineFor("lvbu").id, "cavalry");
+  assert.equal(factionDoctrineFor("liu").id, "shu");
+
+  let st = createGameV2(world, 199, "cao");
+  st.doctrinePoints = 70;
+  const goldBefore = st.factions.cao.treasury;
+  st = activateFactionDoctrine(world, st);
+  assert.ok(st.factions.cao.treasury >= goldBefore + 55);
+  assert.equal(st.doctrineCooldown, 6);
+  assert.throws(() => activateFactionDoctrine(world, st), /冷却/);
+
+  // Complete mission m1 via delegation & check reward claim
+  const topGov = Object.values(st.officers).find((o) => o.faction === "cao" && o.name !== "曹操");
+  const firstReg = getPlayerRegions(world, st)[0].region;
+  st = appointRegionalGovernor(world, st, firstReg, topGov.key, "develop", 60);
+  const events = [];
+  evaluateCampaignMissions(world, st, events);
+  const m1 = st.missions.find((m) => m.id === "m1");
+  assert.equal(m1.completed, true);
+
+  const goldPreClaim = st.factions.cao.treasury;
+  st = claimMissionReward(world, st, "m1");
+  assert.equal(st.missions.find((m) => m.id === "m1").claimed, true);
+  assert.ok(st.factions.cao.treasury > goldPreClaim);
+});
+
+test("6.0 附庸国逼降纳贡、和平归并、统一胜局判定与旧档兼容", () => {
+  let st = createGameV2(world, 199, "cao");
+  // Isolate minor rival "lu" to 1 city so Cao dominates
+  const luCities = Object.values(st.cities).filter((c) => c.owner === "lu");
+  assert.ok(luCities.length >= 1);
+  for (let i = 1; i < luCities.length; i += 1) luCities[i].owner = "cao";
+  luCities[0].troops = 500;
+
+  const evalRes = evaluateVassalDemand(world, st, "lu");
+  assert.equal(evalRes.ok, true);
+  assert.equal(evalRes.accepted, true);
+
+  st = demandVassalage(world, st, "lu");
+  assert.equal(isVassalRelation(st, "cao", "lu"), true);
+  assert.equal(isHostileV2(st, "cao", "lu"), false);
+  assert.equal(getPlayerVassals(st).length, 1);
+
+  // Advance to monthly tick to receive vassal tribute
+  const goldPre = st.factions.cao.treasury;
+  st.turn = 2;
+  st = advanceDekad(world, st, { skipAi: true, skipCorps: true });
+  assert.ok(st.events.some((e) => e.text.includes("藩属岁贡")) && st.factions.cao.treasury >= goldPre);
+
+  // Victory check when all non-player cities belong to player vassal
+  const vicTest = structuredClone(st);
+  for (const c of Object.values(vicTest.cities)) {
+    if (c.owner !== "cao") c.owner = "lu";
+  }
+  assert.equal(checkOutcome(vicTest), "victory");
+
+  // Annex vassal absorbs cities & officers cleanly
+  const preCaoCount = Object.values(st.cities).filter((c) => c.owner === "cao").length;
+  const annexed = annexVassal(world, st, "lu");
+  assert.equal(getPlayerVassals(annexed).length, 0);
+  assert.ok(Object.values(annexed.cities).filter((c) => c.owner === "cao").length > preCaoCount);
+
+  // Test Hall of Fame & releaseVassal
+  assert.ok(renderHallOfFameHtml(world, annexed).includes("群雄名将功勋榜"));
+  const released = releaseVassal(world, st, "lu");
+  assert.equal(getPlayerVassals(released).length, 0);
+
+  // Legacy save missing v6 fields upgrades cleanly
+  const raw = JSON.parse(serializeStateV2(annexed));
+  delete raw.treasures;
+  delete raw.missions;
+  delete raw.vassals;
+  delete raw.pendingDuel;
+  delete raw.doctrinePoints;
+  const restored = deserializeStateV2(world, JSON.stringify(raw));
+  assert.ok(restored.treasures && Object.keys(restored.treasures).length === 12);
+  assert.ok(Array.isArray(restored.missions) && restored.missions.length === 4);
+  assert.deepEqual(restored.vassals, {});
+  assert.equal(restored.pendingDuel, null);
 });

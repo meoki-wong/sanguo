@@ -655,14 +655,20 @@ export function activeTreaty(state, f1, f2) {
   ) || null;
 }
 
+export function isVassalRelation(state, f1, f2) {
+  if (!f1 || !f2 || f1 === f2 || !state?.vassals) return false;
+  return state.vassals[f1]?.overlord === f2 || state.vassals[f2]?.overlord === f1;
+}
+
 export function isHostileV2(state, f1, f2) {
-  return Boolean(f1 && f2 && f1 !== f2 && !activeTreaty(state, f1, f2));
+  return Boolean(f1 && f2 && f1 !== f2 && !activeTreaty(state, f1, f2) && !isVassalRelation(state, f1, f2));
 }
 
 export function canTransitCity(state, faction, cityKey) {
   const city = state?.cities?.[cityKey];
   if (!city) return false;
   if (city.owner === faction) return true;
+  if (isVassalRelation(state, faction, city.owner)) return true;
   const treaty = activeTreaty(state, faction, city.owner);
   return treaty?.kind === "alliance";
 }

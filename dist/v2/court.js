@@ -331,6 +331,25 @@ export function ensureV4State(state) {
   if (!["major", "all", "never"].includes(state.autoPauseMode)) {
     state.autoPauseMode = "major";
   }
+  state.pendingDuel ??= null;
+  state.lastDuelTurn ??= -10;
+  state.vassals ??= {};
+  state.doctrinePoints ??= 20;
+  state.doctrineCooldown ??= 0;
+  state.navalBuffUntil ??= 0;
+  if (state.treasures === undefined) state.treasures = null;
+  if (state.missions === undefined) state.missions = null;
+
+  if (state.vassals && state.cities) {
+    for (const [vFk, rec] of Object.entries(state.vassals)) {
+      const ovFk = rec?.overlord;
+      const vOwns = Object.values(state.cities).some((c) => c.owner === vFk);
+      const oOwns = ovFk && Object.values(state.cities).some((c) => c.owner === ovFk);
+      if (!vOwns || !oOwns) {
+        delete state.vassals[vFk];
+      }
+    }
+  }
 
   if (state.cities) {
     for (const c of Object.values(state.cities)) {

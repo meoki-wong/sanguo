@@ -1,34 +1,57 @@
-// 经略三国 5.0 — 军团都督委任 / 地方州牧施政 / 军机处中枢决断 / 朝堂六卿官职 / 郡国农商基建
+// 经略三国 6.0 — 活沙盘 / 名器宝库 / 武将满意度与单挑 / 势力国运主线 / 附庸体系 / 多端交互总成
 
 import {
   AWAKENED_TITLES, CITY_POLICIES, CITY_SPECIALTIES, DEFENSE_TRAPS, DIFFICULTY_MODES,
   FORMATIONS_V2, FORT_CATALOG, NATIONAL_DECREES_V2, SIEGE_DEFENSE_MODES, SIEGE_STANCES,
   STRATAGEM_CATALOG, TERRAIN_LABELS, TROOP_TYPES, edgeDisplayName, edgeKey, factionColor,
-  formatCalendar, roadTerrain,
+  formatCalendar, isVassalRelation, roadTerrain,
 } from "./constants.js";
 import {
   AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, CORPS_MISSIONS, COURT_OFFICES_V4, EMPEROR_EDICTS_V3,
   GOVERNOR_DIRECTIVES, MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE, OPENING_DEV_DEKADS,
-  PRESTIGE_RANKS_V4, TAX_LEVELS_V4, activeTreaty, appointCourtOffice, appointOfficer,
-  appointRegionalGovernor, approveAllCabinet, approveCabinetProposal, armyEtaDekads,
-  assignCityToCorps, availableOfficersInCity, batchSetCityPolicy, bribeDefection,
-  buildCabinetBriefings, buildFort, buildingBuildDekads, buildingUpgradeCost, canBuildFort,
-  castStratagem, checkSupplyLine, cityBonds, cityByKey, cityNameV2, cityTierInfo,
-  clearSupplyLink, computeCourtBonuses, computeRegionalGovernorBonus, computeThreats,
-  createCorps, createGameV2, demolishFort, deserializeStateV2, disbandCorps,
-  dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree, eraByYearV2,
-  estimateFactionEconomy, evaluateDeal, executeDiplomacy, factionNameV2, factionSummary,
-  forecastDispatch, getCorpsForCity, getOfficersInCorps, getPlayerRegions, hasDecree,
-  isHostileV2, issueImperialEdict, launchCoordinatedAttack, layCityTrap, officerBattleArt,
-  planCoordinatedAttack, prestigeRankForFaction, previewCityRecruit, previewSmartDispatch,
-  proposeDeal, rankProgressForFaction, recallOfficerFromCorps, recruitCityTroops,
-  recruitWanderingOfficer, redirectArmy, renderDiploMatrixHtml, renderPowerChartSvg,
-  renderReplayMapSvg, repairFort, resolveCaptive, resolveEventChoice, rewardOfficer,
-  sendOfficerToCorps, serializeStateV2, setAutoGovernance, setAutoPauseMode, setCityPolicy,
-  setCitySiegeDefense, setCityTroopType, setSupplyLink, setTaxLevel, smartAutoDispatch,
-  sowDiscord, stratagemCooldownLeft, transferOfficer, triggerArmyArt, updateCorps,
-  upgradeCityBuilding,
+  PRESTIGE_RANKS_V4, TAX_LEVELS_V4, TREASURES_V6, activateFactionDoctrine, activeTreaty,
+  annexVassal, appointCourtOffice, appointOfficer, appointRegionalGovernor, approveAllCabinet,
+  approveCabinetProposal, armyEtaDekads, assignCityToCorps, availableOfficersInCity,
+  batchSetCityPolicy, bribeDefection, buildCabinetBriefings, buildFort, buildingBuildDekads,
+  buildingUpgradeCost, canBuildFort, castStratagem, checkSupplyLine, cityBonds, cityByKey,
+  cityNameV2, cityTierInfo, claimMissionReward, clearSupplyLink, computeCourtBonuses,
+  computeOfficerSatisfaction, computeRegionalGovernorBonus, computeThreats,
+  countControlledAndVassalCities, createCorps, createGameV2, demandVassalage, demolishFort,
+  deserializeStateV2, disbandCorps, dismissCabinetProposal, dispatchArmy,
+  dispatchEmergencyReinforce, enactDecree, eraByYearV2, estimateFactionEconomy, evaluateDeal,
+  evaluateVassalDemand, executeDiplomacy, factionDoctrineFor, factionNameV2, factionSummary,
+  forecastDispatch, getCorpsForCity, getOfficersInCorps, getPlayerRegions, getPlayerVassals,
+  grantTreasure, hasDecree, isHostileV2, issueImperialEdict, launchCoordinatedAttack, layCityTrap,
+  officerBattleArt, officerTreasureBonus, planCoordinatedAttack, prestigeRankForFaction,
+  previewCityRecruit, previewSmartDispatch, proposeDeal, rankProgressForFaction,
+  recallOfficerFromCorps, recruitCityTroops, recruitWanderingOfficer, redirectArmy, releaseVassal,
+  renderDiploMatrixHtml, renderHallOfFameHtml, renderPowerChartSvg, renderReplayMapSvg,
+  repairFort, resolveCaptive, resolveDuelChoice, resolveEventChoice, revokeTreasure,
+  rewardOfficer, sendOfficerToCorps, serializeStateV2, setAutoGovernance, setAutoPauseMode,
+  setCityPolicy, setCitySiegeDefense, setCityTroopType, setSupplyLink, setTaxLevel,
+  smartAutoDispatch, sowDiscord, stratagemCooldownLeft, transferOfficer, triggerArmyArt,
+  updateCorps, upgradeCityBuilding,
 } from "./engine.js";
+
+const SAVE_SLOTS_KEY = "jinglue-sanguo:v6:slots";
+const ONBOARD_KEY = "jinglue-sanguo:v6:onboarded";
+
+function readSaveSlots() {
+  try {
+    const raw = localStorage.getItem(SAVE_SLOTS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSaveSlots(slots) {
+  try {
+    localStorage.setItem(SAVE_SLOTS_KEY, JSON.stringify(slots));
+  } catch {
+    // Ignore storage limits
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -97,10 +120,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   };
   let trendMetric = "cities";
   let replayIndex = -1;
+  let replayTimer = null;
   let edictTarget = null;
   let transferDraft = { officer: null, to: null };
   let smartRatio = 0.75;
   let advancedDispatchOpen = false;
+  let onboardStep = 0;
   let corpsDraft = {
     name: "",
     commanderKey: "",
@@ -144,6 +169,81 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     el.hidden = false;
     clearTimeout(el._timer);
     el._timer = setTimeout(() => { el.hidden = true; }, 4500);
+  }
+
+  function showEpicBanner(ev) {
+    const el = $("v2-epic-banner");
+    if (!el || !ev?.text) return;
+    el.textContent = ev.text;
+    el.hidden = false;
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+
+  function renderMissionStrip(state) {
+    const el = $("v2-mission-strip");
+    if (!el) return;
+    const list = state.missions || [];
+    const claimable = list.find((m) => m.completed && !m.claimed);
+    const active = claimable || list.find((m) => !m.claimed);
+    if (!active) {
+      el.hidden = true;
+      return;
+    }
+    const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
+    const shortTitle = (active.title || "").split(" · ")[0];
+    el.hidden = false;
+    el.classList.toggle("ready", Boolean(claimable));
+    el.innerHTML = claimable
+      ? `<span>🎯 <strong>${esc(isCompact ? shortTitle : claimable.title)}</strong> 达成！</span>
+         <button type="button" class="v2-btn primary" id="strip-claim-mission" style="padding:0.14rem 0.48rem;font-size:0.7rem">🎁 领赏</button>`
+      : `<button type="button" id="strip-open-missions" style="border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">
+           🎯 ${isCompact ? esc(shortTitle) : `阶段${active.stage}：${esc(active.title)}`} <strong style="color:var(--gold)">(${esc(active.progressText || "")})</strong>
+         </button>`;
+    $("strip-claim-mission")?.addEventListener("click", () => {
+      applyCommand((s) => claimMissionReward(world, s, claimable.id));
+    });
+    $("strip-open-missions")?.addEventListener("click", () => openCabinetDialog());
+  }
+
+  function renderOnboarding() {
+    const el = $("v2-onboarding");
+    if (!el) return;
+    let done = false;
+    try { done = localStorage.getItem(ONBOARD_KEY) === "1"; } catch { /* ignore */ }
+    if (done) {
+      el.hidden = true;
+      el.innerHTML = "";
+      return;
+    }
+    const steps = [
+      { t: "1/3 · 先固农商再兴兵", d: "点击己方城池可直接在顶部扩建农垦/市肆或立即征兵，点击「军机处」可一揽子朱批准奏与发动势力国运。" },
+      { t: "2/3 · 委任军团与地方州牧", d: "在「朝堂 → 军团州牧」拜将都督与州牧后，军团会自动调将、攻城与驰援，主公只需把控宏观大势。" },
+      { t: "3/3 · 活沙盘图层与推演", d: "左下角可切换「军团」「繁荣」「粮道」图层，点击「▶ 推演」顺畅推进，重大战果与名将对决将以卷轴/单挑呈现。" },
+    ];
+    const cur = steps[onboardStep] || steps[0];
+    el.hidden = false;
+    el.innerHTML = `
+      <div class="v2-row-top">
+        <strong style="color:var(--gold)">📜 初临九州指南（${esc(cur.t)}）</strong>
+        <button type="button" class="v2-btn quiet" id="onboard-skip" style="padding:0.15rem 0.45rem;font-size:0.7rem">跳过</button>
+      </div>
+      <p class="v2-muted" style="margin:0">${esc(cur.d)}</p>
+      <div style="display:flex;justify-content:flex-end;gap:0.4rem">
+        ${onboardStep < steps.length - 1
+          ? `<button type="button" class="v2-btn secondary" id="onboard-next">下一步 →</button>`
+          : `<button type="button" class="v2-btn primary" id="onboard-finish">开始经略九州</button>`}
+      </div>`;
+    const finish = () => {
+      try { localStorage.setItem(ONBOARD_KEY, "1"); } catch { /* ignore */ }
+      el.hidden = true;
+    };
+    $("onboard-skip")?.addEventListener("click", finish);
+    $("onboard-finish")?.addEventListener("click", finish);
+    $("onboard-next")?.addEventListener("click", () => {
+      onboardStep += 1;
+      renderOnboarding();
+    });
   }
 
   function preserveScroll(el, renderFn) {
@@ -212,7 +312,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         resG.parentElement.title = `月净产粮 ${signG} 石（农产 +${econ.grossGrain} / 军粮消耗 -${econ.upkeepGrain}）`;
       }
     }
-    $("res-cities").textContent = `${sum.cityCount}/44`;
+    const { vassal: vasCount } = countControlledAndVassalCities(state);
+    $("res-cities").textContent = vasCount > 0 ? `${sum.cityCount}+${vasCount}藩` : `${sum.cityCount}/44`;
     $("res-troops").textContent = `${sum.totalTroops.toLocaleString()}`;
 
     const sealBtn = $("seal-btn");
@@ -223,6 +324,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
 
     const cabBtn = $("open-cabinet");
     const cabBadge = $("cabinet-badge");
+    const mobCabBadge = $("mob-cabinet-badge");
     const cabCount = buildCabinetBriefings(world, state).length;
     if (cabBtn?.firstChild?.nodeType === 3) {
       cabBtn.firstChild.nodeValue = isCompact ? "军机" : "🏛️ 军机处";
@@ -230,6 +332,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     if (cabBadge) {
       cabBadge.textContent = String(cabCount);
       cabBadge.hidden = cabCount === 0;
+    }
+    if (mobCabBadge) {
+      mobCabBadge.textContent = String(cabCount);
+      mobCabBadge.hidden = cabCount === 0;
     }
 
     const courtBtn = $("open-court");
@@ -1246,6 +1352,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
 
     const signT = econ.netTreasury >= 0 ? `+${econ.netTreasury}` : `${econ.netTreasury}`;
     const signG = econ.netGrain >= 0 ? `+${econ.netGrain}` : `${econ.netGrain}`;
+    const doc = factionDoctrineFor(state.player);
+    const docPts = state.doctrinePoints || 0;
+    const docCd = state.doctrineCooldown || 0;
+    const missions = state.missions || [];
 
     preserveScroll(body, () => {
       body.innerHTML = `
@@ -1265,6 +1375,39 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           <div class="v2-econ-box">
             <small>国家威望 / 总繁荣</small>
             <strong>${econ.prestige} · ${econ.totalDev}级</strong>
+          </div>
+        </div>
+
+        <div class="v2-card">
+          <div class="v2-card-head">
+            <h3>${doc.icon} 势力专属国运 · ${esc(doc.name)}</h3>
+            <span class="v2-badge">国运值 ${docPts}/100</span>
+          </div>
+          <p class="v2-muted" style="font-size:0.74rem">${esc(doc.passiveDesc)}</p>
+          <div class="v2-bar wall"><i style="width:${Math.min(100, docPts)}%"></i></div>
+          <div class="v2-recruit-row">
+            <span class="v2-muted" style="font-size:0.74rem">${esc(doc.skillDesc)}</span>
+            <button type="button" class="v2-btn primary" id="btn-activate-doctrine" ${(docPts < doc.skillCost || docCd > 0) ? "disabled" : ""}>
+              ${docCd > 0 ? `冷却余 ${docCd} 旬` : `${doc.icon} 发动「${esc(doc.skillName)}」(${doc.skillCost}运)`}
+            </button>
+          </div>
+        </div>
+
+        <div class="v2-card">
+          <div class="v2-card-head">
+            <h3>🎯 霸业四阶段主线目标</h3>
+            <span class="v2-badge">${missions.filter((m) => m.completed).length}/${missions.length} 已达成</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:0.4rem">
+            ${missions.map((m) => `
+              <div class="v2-row-card" style="padding:0.5rem 0.65rem">
+                <div class="v2-row-top">
+                  <strong>${m.claimed ? "✅" : m.completed ? "🎁" : "🎯"} 阶段${m.stage} · ${esc(m.title)}</strong>
+                  <span class="v2-badge">${esc(m.progressText || "")}</span>
+                </div>
+                <div class="v2-muted" style="font-size:0.73rem">${esc(m.desc)}（赏：${esc(m.rewardText)}）</div>
+                ${m.completed && !m.claimed ? `<button type="button" class="v2-btn primary" data-claim-mission="${esc(m.id)}">🎁 领取厚赏</button>` : ""}
+              </div>`).join("")}
           </div>
         </div>
 
@@ -1361,6 +1504,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     $("btn-open-delegation-from-cabinet")?.addEventListener("click", () => {
       closeDialogSafe(dialog);
       openCourtDialog("delegation");
+    });
+    $("btn-activate-doctrine")?.addEventListener("click", () => {
+      const ok = applyCommand((s) => activateFactionDoctrine(world, s));
+      if (ok) renderCabinetDialog();
+    });
+    body.querySelectorAll("[data-claim-mission]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ok = applyCommand((s) => claimMissionReward(world, s, btn.dataset.claimMission));
+        if (ok) renderCabinetDialog();
+      });
     });
     body.querySelectorAll("[data-cab-approve]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2051,24 +2204,63 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           }).join("")}</div>
         </div>` : "";
 
+      const ownedTreasures = Object.values(state.treasures || {}).filter((t) => t.ownerFaction === state.player);
+      const treasuresHtml = `
+        <div class="v2-card">
+          <div class="v2-card-head">
+            <h3>💎 天下名器宝库（赐宝授勋 · 提升属性与满意觉醒）</h3>
+            <span class="v2-badge">${ownedTreasures.length} 件名器</span>
+          </div>
+          ${ownedTreasures.length ? `
+            <div class="v2-list-grid">
+              ${ownedTreasures.map((rec) => {
+                const def = TREASURES_V6[rec.id];
+                if (!def) return "";
+                const holder = rec.holderKey ? state.officers?.[rec.holderKey] : null;
+                return `
+                  <div class="v2-row-card">
+                    <div class="v2-row-top">
+                      <strong>${def.icon} ${esc(def.name)}</strong>
+                      <span class="v2-badge">${holder ? `佩主：${esc(holder.name)}` : "📦 府库珍藏"}</span>
+                    </div>
+                    <div class="v2-muted" style="font-size:0.73rem">${esc(def.summary)}</div>
+                    <div class="v2-inline-form">
+                      <select class="v2-select" data-grant-treasure="${esc(def.id)}">
+                        <option value="">${holder ? "📦 收回府库" : "-- 择将赐宝 --"}</option>
+                        ${list.map((o) => `<option value="${esc(o.key)}" ${rec.holderKey === o.key ? "selected" : ""}>赐予 ${esc(o.name)}（统${o.command} 武${o.might}）</option>`).join("")}
+                      </select>
+                    </div>
+                  </div>`;
+              }).join("")}
+            </div>` : `<p class="v2-muted">暂未藏有传世名器，可通过完成战略主线或擒杀敌将缴获。</p>`}
+        </div>`;
+
       const officersHtml = `<div class="v2-list-grid">${list.map((o) => {
         const aw = AWAKENED_TITLES.find((t) => t.id === o.awakenedTitle);
         const art = officerBattleArt(o);
+        const tb = officerTreasureBonus(state, o.key);
+        const sat = computeOfficerSatisfaction(state, o.key);
         const pos = o.armyId ? "⚔️ 领军在外"
           : o.transferringTo ? `🐎 驿传赴「${cityNameV2(world, o.transferringTo)}」中`
             : o.city ? `📍 驻 ${cityNameV2(world, o.city)}` : "待命";
         const canTr = !o.armyId && !o.transferringTo && (o.injuredDekads || 0) <= 0 && playerCities.length >= 2;
+        const satTag = sat.awakened
+          ? `<span class="v2-badge" style="color:#8de6ae">🌟 觉醒 (${sat.score})</span>`
+          : sat.warning
+            ? `<span class="v2-badge" style="color:#f28e7d">⚠️ 怨望 (${sat.score})</span>`
+            : `<span class="v2-badge">${sat.archetype.icon} 满意 ${sat.score}</span>`;
         return `
           <div class="v2-row-card">
             <div class="v2-row-top">
               <strong>${esc(o.name)}${aw ? ` · <span style="color:var(--gold)">${esc(aw.name)}</span>` : ""}</strong>
-              <span class="v2-badge">忠 ${o.loyalty}</span>
+              ${satTag}
             </div>
             <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap">
               <span class="v2-art-pill" title="${esc(art.desc)}">${art.icon} ${esc(art.name)}</span>
+              ${tb.items.map((it) => `<span class="v2-treasure-pill" title="${esc(it.summary)}">${it.icon} ${esc(it.name)}</span>`).join("")}
               <span class="v2-muted" style="font-size:0.74rem">${esc(pos)}</span>
             </div>
-            <div class="v2-muted">统 ${o.command} · 武 ${o.might} · 政 ${o.governance} · 功勋 ${o.merit}（胜${o.wins}/守${o.defenses}）</div>
+            <div class="v2-muted">统 ${o.command + tb.command}${tb.command ? `(+${tb.command})` : ""} · 武 ${o.might + tb.might}${tb.might ? `(+${tb.might})` : ""} · 政 ${o.governance + tb.governance} · 忠 ${o.loyalty} · 功勋 ${o.merit}</div>
             <div class="v2-row-actions">
               <button type="button" class="v2-btn quiet" data-reward-off="${esc(o.key)}" ${o.loyalty >= 100 ? "disabled" : ""}>🎁 慰劳(10钱)</button>
               ${canTr ? `
@@ -2081,7 +2273,18 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           </div>`;
       }).join("")}</div>`;
 
-      renderBody(wanderingHtml + armiesHtml + captivesHtml + officersHtml);
+      renderBody(treasuresHtml + wanderingHtml + armiesHtml + captivesHtml + officersHtml);
+
+      body.querySelectorAll("[data-grant-treasure]").forEach((sel) => {
+        sel.addEventListener("change", (ev) => {
+          const tid = sel.dataset.grantTreasure;
+          const okKey = ev.target.value;
+          const ok = okKey
+            ? applyCommand((s) => grantTreasure(s, tid, okKey))
+            : applyCommand((s) => revokeTreasure(s, tid));
+          if (ok) renderCourtDialog();
+        });
+      });
 
       body.querySelectorAll("[data-court-recruit]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -2135,6 +2338,39 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       const playerCities = Object.values(state.cities).filter((c) => c.owner === state.player);
       const targetCaps = (state.captives || []).filter((c) => c.origFaction === dealDraft.target);
       const dealEval = dealDraft.target ? evaluateDeal(world, state, dealDraft.target, dealDraft) : { pct: 0, accepted: false, reasons: [] };
+      const vassals = getPlayerVassals(state);
+      const vassalEval = dealDraft.target ? evaluateVassalDemand(world, state, dealDraft.target) : { ok: false, accepted: false, pct: 0, reason: "" };
+
+      const vassalsCardHtml = `
+        <div class="v2-card">
+          <div class="v2-card-head">
+            <h3>👑 藩属附庸体系（岁贡 25% · 计入一统 · 18旬可和平归并）</h3>
+            <span class="v2-badge">${vassals.length} 藩属</span>
+          </div>
+          ${vassals.length ? `
+            <div class="v2-list-grid">
+              ${vassals.map((v) => `
+                <div class="v2-row-card">
+                  <div class="v2-row-top">
+                    <strong><i class="v2-fac-dot" style="background:${factionColor(v.factionKey)};margin-right:4px"></i>${esc(v.name)}</strong>
+                    <span class="v2-badge">${v.cityCount}城 · ${v.troops.toLocaleString()}兵</span>
+                  </div>
+                  <div class="v2-row-actions">
+                    <button type="button" class="v2-btn primary" data-annex-vassal="${esc(v.factionKey)}" ${v.canAnnex ? "" : "disabled"}>
+                      ${v.canAnnex ? "👑 和平归并版图" : `归并需尚候 ${v.annexWaitDekads} 旬`}
+                    </button>
+                    <button type="button" class="v2-btn quiet" data-release-vassal="${esc(v.factionKey)}">释放</button>
+                  </div>
+                </div>`).join("")}
+            </div>` : `<p class="v2-muted">尚无受封藩属。压制弱小势力后可直接在下方「逼降称臣」收为附庸，免除后期枯燥平推。</p>`}
+          ${dealDraft.target && !state.vassals?.[dealDraft.target] ? `
+            <div class="v2-recruit-row">
+              <span class="v2-muted" style="font-size:0.74rem">${esc(vassalEval.reason)}</span>
+              <button type="button" class="v2-btn secondary" id="btn-demand-vassal" ${vassalEval.accepted ? "" : "disabled"}>
+                👑 逼降「${esc(factionNameV2(world, state, dealDraft.target))}」称臣 (${vassalEval.pct}%)
+              </button>
+            </div>` : ""}
+        </div>`;
 
       const dealTypes = [
         { id: "truce", icon: "🕊️", label: "停战和约 (18旬)" },
@@ -2207,14 +2443,17 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           <button type="button" class="v2-btn primary" id="btn-deal-submit" ${dealEval.accepted ? "" : "disabled"}>📜 遣使照会缔约</button>
         </div>
 
+        ${vassalsCardHtml}
+
         <div class="v2-card">
           <div class="v2-card-head"><h3>🕸️ 九州诸侯邦交关系矩阵</h3></div>
           ${renderDiploMatrixHtml(world, state)}
         </div>
 
         <div class="v2-list-grid">${rivals.map(({ f, fs, tr }) => {
-        const status = tr ? `${tr.kind === "alliance" ? "同盟" : "停战"}（余${tr.expires - state.turn}旬）` : "敌对 / 自由交锋";
-        const allyBorderTargets = tr?.kind === "alliance"
+        const isVas = isVassalRelation(state, state.player, f.key);
+        const status = isVas ? "👑 我朝藩属（岁贡）" : tr ? `${tr.kind === "alliance" ? "同盟" : "停战"}（余${tr.expires - state.turn}旬）` : "敌对 / 自由交锋";
+        const allyBorderTargets = (!isVas && tr?.kind === "alliance")
           ? enemyCities.filter((ec) => Object.values(state.cities).some((ac) => ac.owner === f.key && cityByKey(world, ac.key).links.includes(ec.key)))
           : [];
         return `
@@ -2225,7 +2464,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
             </div>
             <div class="v2-muted">${fs.cityCount} 城 · 总兵力 ${fs.totalTroops.toLocaleString()}</div>
             <div class="v2-row-actions">
-              ${!tr ? `
+              ${isVas ? `<span class="v2-muted" style="font-size:0.74rem">已俯首称臣</span>` : !tr ? `
                 <button type="button" class="v2-btn quiet" data-dip="${esc(f.key)}:truce">停战(15钱)</button>
                 <button type="button" class="v2-btn secondary" data-dip="${esc(f.key)}:alliance">会盟(28钱)</button>
                 ${fs.cityCount <= 2 ? `<button type="button" class="v2-btn primary" data-dip="${esc(f.key)}:persuade_surrender">传檄劝降</button>` : ""}
@@ -2298,6 +2537,22 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         const ok = applyCommand((s) => proposeDeal(world, s, dealDraft.target, dealDraft), "外交通好使团已圆满复命！");
         if (ok) renderCourtDialog();
       });
+      $("btn-demand-vassal")?.addEventListener("click", () => {
+        const ok = applyCommand((s) => demandVassalage(world, s, dealDraft.target));
+        if (ok) renderCourtDialog();
+      });
+      body.querySelectorAll("[data-annex-vassal]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ok = applyCommand((s) => annexVassal(world, s, btn.dataset.annexVassal));
+          if (ok) renderCourtDialog();
+        });
+      });
+      body.querySelectorAll("[data-release-vassal]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ok = applyCommand((s) => releaseVassal(world, s, btn.dataset.releaseVassal));
+          if (ok) renderCourtDialog();
+        });
+      });
     } else if (courtTab === "chronicle") {
       const snaps = state.historySnapshots || [];
       const maxIdx = Math.max(0, snaps.length - 1);
@@ -2356,7 +2611,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           ${renderPowerChartSvg(world, state, trendMetric)}
         </div>
         <div class="v2-card">
-          <div class="v2-card-head"><h3>🕰️ 九州疆域统一演进回放</h3></div>
+          <div class="v2-card-head">
+            <h3>🕰️ 九州疆域统一演进回放</h3>
+            ${snaps.length > 1 ? `<button type="button" class="v2-btn secondary" id="btn-replay-play" style="padding:0.2rem 0.55rem;font-size:0.74rem">${replayTimer ? "⏸ 暂停演播" : "▶ 播放兴亡史"}</button>` : ""}
+          </div>
           <div id="replay-container">${renderReplayMapSvg(world, state, curIdx)}</div>
           ${snaps.length > 1 ? `
             <div class="v2-field">
@@ -2364,6 +2622,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
               <input type="range" id="replay-slider" min="0" max="${maxIdx}" step="1" value="${curIdx}">
             </div>` : `<p class="v2-muted">继续推进战局以记录更多历史版图演进帧。</p>`}
         </div>
+        ${renderHallOfFameHtml(world, state)}
         ${reportsHtml}
         ${logsHtml}`);
 
@@ -2372,6 +2631,42 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           trendMetric = btn.dataset.trendMetric;
           renderCourtDialog();
         });
+      });
+      $("btn-replay-play")?.addEventListener("click", () => {
+        if (replayTimer) {
+          clearInterval(replayTimer);
+          replayTimer = null;
+          renderCourtDialog();
+          return;
+        }
+        replayIndex = 0;
+        const stepReplay = () => {
+          const curSt = getState();
+          const sn = curSt.historySnapshots || [];
+          if (!sn.length || !$("court-dialog")?.open) {
+            clearInterval(replayTimer);
+            replayTimer = null;
+            return;
+          }
+          const wrap = $("replay-container");
+          if (wrap) wrap.innerHTML = renderReplayMapSvg(world, curSt, replayIndex);
+          const sl = $("replay-slider");
+          if (sl) sl.value = String(replayIndex);
+          const lbl = $("replay-turn-lbl");
+          if (lbl && sn[replayIndex]) lbl.textContent = formatCalendar(curSt.year, sn[replayIndex].turn).label;
+          if (replayIndex >= sn.length - 1) {
+            clearInterval(replayTimer);
+            replayTimer = null;
+            const pbtn = $("btn-replay-play");
+            if (pbtn) pbtn.textContent = "▶ 播放兴亡史";
+          } else {
+            replayIndex += 1;
+          }
+        };
+        const pbtn = $("btn-replay-play");
+        if (pbtn) pbtn.textContent = "⏸ 暂停演播";
+        stepReplay();
+        replayTimer = setInterval(stepReplay, 450);
       });
       $("replay-slider")?.addEventListener("input", (ev) => {
         const idx = Number(ev.target.value);
@@ -2449,7 +2744,33 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         <label class="v2-btn quiet" style="display:inline-flex;align-items:center">
           导入存档<input type="file" id="menu-import-file" accept=".json" hidden>
         </label>
-      </div>`;
+      </div>
+
+      ${(() => {
+        const slots = readSaveSlots();
+        return `
+          <div class="v2-field" style="padding-top:0.45rem;border-top:1px solid var(--border)">
+            <label>💾 多档位手动存档槽（备存大战前节点，随时读档重演）</label>
+            <div class="v2-save-slot-grid">
+              ${["slot1", "slot2", "slot3"].map((sid, idx) => {
+                const slot = slots[sid];
+                return `
+                  <div class="v2-row-card" style="padding:0.48rem 0.6rem">
+                    <div class="v2-row-top">
+                      <strong>${idx + 1}号存档位</strong>
+                      <span class="v2-badge">${slot ? `${slot.year}年 · 第${slot.turn}旬` : "空档位"}</span>
+                    </div>
+                    <div class="v2-muted" style="font-size:0.72rem">${slot ? `${esc(slot.factionName)} · ${slot.cities}城` : "尚未保存战局"}</div>
+                    <div class="v2-row-actions">
+                      <button type="button" class="v2-btn secondary" data-slot-save="${sid}">存入</button>
+                      <button type="button" class="v2-btn primary" data-slot-load="${sid}" ${slot ? "" : "disabled"}>载入</button>
+                      ${slot ? `<button type="button" class="v2-btn quiet" data-slot-clear="${sid}">清空</button>` : ""}
+                    </div>
+                  </div>`;
+              }).join("")}
+            </div>
+          </div>`;
+      })()}`;
 
     body.querySelectorAll("[data-sc-year]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -2521,6 +2842,56 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         showTicker(`⚠️ ${err.message}`);
       }
     });
+    body.querySelectorAll("[data-slot-save]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sid = btn.dataset.slotSave;
+        const st = getState();
+        const slots = readSaveSlots();
+        slots[sid] = {
+          year: st.year,
+          turn: st.turn,
+          factionName: factionNameV2(world, st, st.player),
+          cities: Object.values(st.cities).filter((c) => c.owner === st.player).length,
+          savedAt: Date.now(),
+          data: serializeStateV2(st),
+        };
+        writeSaveSlots(slots);
+        showTicker(`💾 已保存当前战局至 ${sid.replace("slot", "")}号存档位！`);
+        renderMenuDialog();
+      });
+    });
+    body.querySelectorAll("[data-slot-load]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sid = btn.dataset.slotLoad;
+        const slot = readSaveSlots()[sid];
+        if (!slot?.data) return;
+        try {
+          const loaded = deserializeStateV2(world, slot.data);
+          selectedEdge = null;
+          selectedArmyId = null;
+          selectedCity = Object.values(loaded.cities).find((c) => c.owner === loaded.player)?.key || world.cities[0].key;
+          dispatchDraft = { from: null, to: null, officer: null, deputy: null, formation: "heyi", troopType: null, troops: 800, siegeStance: "storm" };
+          dealDraft.target = null;
+          coordDraft = { target: null, origins: [], sync: true, formation: "heyi" };
+          replayIndex = -1;
+          edictTarget = null;
+          onNewGame(loaded);
+          closeDialogSafe(dialog);
+          mapApi.fitAll();
+          showTicker(`📂 已自 ${sid.replace("slot", "")}号存档位恢复战局！`);
+        } catch (err) {
+          showTicker(`⚠️ ${err.message}`);
+        }
+      });
+    });
+    body.querySelectorAll("[data-slot-clear]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const slots = readSaveSlots();
+        delete slots[btn.dataset.slotClear];
+        writeSaveSlots(slots);
+        renderMenuDialog();
+      });
+    });
   }
 
   function openMenuDialog() {
@@ -2538,15 +2909,114 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     if (!dialog || dialog.open) return;
     const won = state.outcome === "victory";
     const cal = formatCalendar(state.year, state.turn);
-    $("outcome-title").textContent = won ? "🏆 四海归一 · 鼎定九州" : "🥀 社稷倾覆 · 战局告终";
+    const snaps = state.historySnapshots || [];
+    let outIdx = 0;
+    let outTimer = null;
+
+    $("outcome-title").textContent = won ? "🏆 四海归一 · 天下兴亡史" : "🥀 社稷倾覆 · 战局告终";
     $("outcome-sub").textContent = `${cal.label} · 历时 ${state.turn} 旬`;
     $("outcome-body").innerHTML = `
-      <p class="v2-muted">${won ? `恭喜主公率${factionNameV2(world, state, state.player)}一统天下四十四城！` : "所余城池尽失，可随时重整山河或换选剧本再图霸业。"}</p>
+      <p class="v2-muted" style="margin:0">${won ? `恭喜主公率${factionNameV2(world, state, state.player)}定鼎九州四十四城！以下为全史演变回顾与功勋名将榜：` : "所余城池尽失，可随时回溯历史演进或开启新剧本重图霸业。"}</p>
+      <div class="v2-card">
+        <div class="v2-card-head">
+          <h3>🕰️ 九州疆域演变全史</h3>
+          ${snaps.length > 1 ? `<button type="button" class="v2-btn secondary" id="outcome-replay-play" style="padding:0.2rem 0.55rem;font-size:0.74rem">▶ 播放兴亡史</button>` : ""}
+        </div>
+        <div id="outcome-replay-box">${renderReplayMapSvg(world, state, 0)}</div>
+      </div>
+      ${renderHallOfFameHtml(world, state)}
       <button type="button" class="v2-btn primary" id="outcome-restart">开启新剧本</button>`;
+
+    $("outcome-replay-play")?.addEventListener("click", () => {
+      if (outTimer) {
+        clearInterval(outTimer);
+        outTimer = null;
+        $("outcome-replay-play").textContent = "▶ 播放兴亡史";
+        return;
+      }
+      outIdx = 0;
+      $("outcome-replay-play").textContent = "⏸ 暂停演播";
+      const tickOut = () => {
+        if (!dialog.open || !snaps.length) {
+          clearInterval(outTimer);
+          outTimer = null;
+          return;
+        }
+        const box = $("outcome-replay-box");
+        if (box) box.innerHTML = renderReplayMapSvg(world, state, outIdx);
+        if (outIdx >= snaps.length - 1) {
+          clearInterval(outTimer);
+          outTimer = null;
+          const btn = $("outcome-replay-play");
+          if (btn) btn.textContent = "▶ 重播兴亡史";
+        } else {
+          outIdx += 1;
+        }
+      };
+      tickOut();
+      outTimer = setInterval(tickOut, 450);
+    });
     $("outcome-restart")?.addEventListener("click", () => {
+      if (outTimer) clearInterval(outTimer);
       closeDialogSafe(dialog);
       openMenuDialog();
     });
+    openDialogSafe(dialog);
+  }
+
+  function renderDuelDialog() {
+    const state = getState();
+    const d = state.pendingDuel;
+    const dialog = $("duel-dialog");
+    if (!dialog) return;
+    if (!d) {
+      closeDialogSafe(dialog);
+      return;
+    }
+    const offP = state.officers?.[d.playerOffKey];
+    const offE = state.officers?.[d.enemyOffKey];
+    if (!offP || !offE) {
+      applyCommand((s) => resolveDuelChoice(world, s, false));
+      return;
+    }
+    const tbP = officerTreasureBonus(state, offP.key);
+    const tbE = officerTreasureBonus(state, offE.key);
+    $("duel-title").textContent = `⚔️ 阵前斗将：${offP.name} VS ${offE.name}`;
+    $("duel-sub").textContent = `战场：${d.location || "前线官道"} · 胜者锐气大涨、败者重伤挫兵`;
+    $("duel-body").innerHTML = `
+      <div class="v2-duel-stage">
+        <div style="text-align:center">
+          <div class="v2-badge" style="margin-bottom:0.3rem">我军主将</div>
+          <div style="font-size:1.05rem;font-weight:700">${esc(offP.name)}</div>
+          <div class="v2-muted">武 ${offP.might + tbP.might}${tbP.might ? `(+${tbP.might})` : ""} · 单挑+${tbP.duelBonus}</div>
+          ${tbP.items.length ? `<div style="margin-top:0.25rem">${tbP.items.map((it) => `<span class="v2-treasure-pill">${it.icon} ${esc(it.name)}</span>`).join(" ")}</div>` : ""}
+        </div>
+        <div style="font-size:1.35rem;font-weight:800;color:var(--gold)">VS</div>
+        <div style="text-align:center">
+          <div class="v2-badge" style="margin-bottom:0.3rem;border-color:rgba(218,86,70,0.5)">敌军先锋</div>
+          <div style="font-size:1.05rem;font-weight:700">${esc(offE.name)}</div>
+          <div class="v2-muted">武 ${offE.might + tbE.might}${tbE.might ? `(+${tbE.might})` : ""} · 单挑+${tbE.duelBonus}</div>
+          ${tbE.items.length ? `<div style="margin-top:0.25rem">${tbE.items.map((it) => `<span class="v2-treasure-pill">${it.icon} ${esc(it.name)}</span>`).join(" ")}</div>` : ""}
+        </div>
+      </div>
+      <div style="display:flex;gap:0.55rem;margin-top:0.35rem">
+        <button type="button" class="v2-btn primary" id="btn-duel-accept" style="flex:1">⚔️ 擂鼓应战（决一雌雄）</button>
+        <button type="button" class="v2-btn quiet" id="btn-duel-refuse" style="flex:1">🛡️ 鸣金拒战（士气 -5）</button>
+      </div>`;
+
+    const choose = (accept) => {
+      const ok = applyCommand((s) => resolveDuelChoice(world, s, accept));
+      if (ok) {
+        closeDialogSafe(dialog);
+        const ev = getState().lastTurnEvents?.[0];
+        if (ev) {
+          showTicker(ev.text);
+          showEpicBanner(ev);
+        }
+      }
+    };
+    $("btn-duel-accept")?.addEventListener("click", () => choose(true));
+    $("btn-duel-refuse")?.addEventListener("click", () => choose(false));
     openDialogSafe(dialog);
   }
 
@@ -2735,11 +3205,13 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     const state = getState();
     renderTopbar(state);
     renderAlerts(state);
+    renderMissionStrip(state);
     renderInspector(state);
     mapApi.render(state, { city: selectedCity, armyId: selectedArmyId, edgeKey: selectedEdge?.edgeKey || null, overlay: overlayMode });
     if ($("court-dialog")?.open) renderCourtDialog();
     if ($("cabinet-dialog")?.open) renderCabinetDialog();
     if (state.pendingEvent) renderEventDialog();
+    if (state.pendingDuel) renderDuelDialog();
     checkOutcomeDialog(state);
   }
 
@@ -2749,6 +3221,17 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   $("open-log")?.addEventListener("click", () => openCourtDialog("chronicle"));
   $("open-menu")?.addEventListener("click", () => openMenuDialog());
   $("seal-btn")?.addEventListener("click", () => openMenuDialog());
+
+  $("mob-nav-map")?.addEventListener("click", () => {
+    for (const dlgId of ["court-dialog", "cabinet-dialog", "menu-dialog", "battle-dialog", "outcome-dialog"]) {
+      closeDialogSafe($(dlgId));
+    }
+    setInspectorCollapsed(true);
+  });
+  $("mob-nav-cabinet")?.addEventListener("click", () => openCabinetDialog());
+  $("mob-nav-corps")?.addEventListener("click", () => openCourtDialog("delegation"));
+  $("mob-nav-court")?.addEventListener("click", () => openCourtDialog("offices"));
+  $("mob-nav-menu")?.addEventListener("click", () => openMenuDialog());
 
   $("court-tabs")?.querySelectorAll(".v2-tab").forEach((t) => {
     t.addEventListener("click", () => {
@@ -2764,6 +3247,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   $("event-dialog")?.addEventListener("cancel", (ev) => {
     if (getState().pendingEvent) ev.preventDefault();
   });
+  $("duel-dialog")?.addEventListener("cancel", (ev) => {
+    if (getState().pendingDuel) ev.preventDefault();
+  });
 
   for (const dlgId of ["court-dialog", "cabinet-dialog", "menu-dialog", "battle-dialog", "outcome-dialog"]) {
     const dlg = $(dlgId);
@@ -2777,17 +3263,22 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
   $("tool-zoom-out")?.addEventListener("click", () => mapApi.zoomBy(1 / 1.32));
   function setOverlayToolbar(nextMode) {
     overlayMode = overlayMode === nextMode ? "standard" : nextMode;
+    $("tool-corps")?.setAttribute("aria-pressed", String(overlayMode === "corps"));
+    $("tool-economy")?.setAttribute("aria-pressed", String(overlayMode === "economy"));
     $("tool-supply")?.setAttribute("aria-pressed", String(overlayMode === "supply"));
     $("tool-troops")?.setAttribute("aria-pressed", String(overlayMode === "troops"));
     $("tool-forts")?.setAttribute("aria-pressed", String(overlayMode === "forts"));
     renderAll();
   }
 
+  $("tool-corps")?.addEventListener("click", () => setOverlayToolbar("corps"));
+  $("tool-economy")?.addEventListener("click", () => setOverlayToolbar("economy"));
   $("tool-supply")?.addEventListener("click", () => setOverlayToolbar("supply"));
   $("tool-troops")?.addEventListener("click", () => setOverlayToolbar("troops"));
   $("tool-forts")?.addEventListener("click", () => setOverlayToolbar("forts"));
 
   window.addEventListener("resize", () => renderTopbar(getState()));
+  renderOnboarding();
 
   return {
     renderAll,
@@ -2800,8 +3291,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     openCourtDialog,
     openMenuDialog,
     renderEventDialog,
+    renderDuelDialog,
     renderBattleDialog,
     showTicker,
+    showEpicBanner,
     setOverlay(mode) { overlayMode = mode; },
   };
 }

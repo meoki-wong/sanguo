@@ -312,13 +312,31 @@ export function createMapV2(world, stage, callbacks = {}) {
   function ensureBaseCanvas(s, seasonKey) {
     let ownerSig = "";
     for (let i = 0; i < world.cities.length; i += 1) {
-      ownerSig += s.cities[world.cities[i].key]?.owner || "";
+      const k = world.cities[i].key;
+      const c = s.cities[k];
+      ownerSig += `${c?.owner || ""}`;
+      if (overlayMode === "economy") {
+        const b = c?.buildings || {};
+        ownerSig += `:${(b.farm || 0) + (b.market || 0) + (b.workshop || 0) + (b.academy || 0)}:${Math.floor((c?.publicOrder ?? 78) / 20)}`;
+      }
       ownerSig += ",";
     }
-    const sig = `${s.year}|${seasonKey}|${s.weather?.key || ""}|${relief.naturalWidth > 0 ? 1 : 0}|${ownerSig}`;
+    const corpsSig = overlayMode === "corps"
+      ? (s.corps || []).map((co) => `${co.id}=${(co.cities || []).join(".")}`).join(";")
+      : "";
+    const vasSig = Object.entries(s.vassals || {}).map(([k, v]) => `${k}>${v.overlord}`).join(",");
+    const sig = `${s.year}|${seasonKey}|${s.weather?.key || ""}|${relief.naturalWidth > 0 ? 1 : 0}|${overlayMode}|${ownerSig}|${corpsSig}|${vasSig}`;
     if (sig === baseSig) return;
     baseSig = sig;
     perfStats.baseRebuilds += 1;
+
+    const CORPS_PALETTE = ["#e0b354", "#56b898", "#6aa4e8", "#d97766", "#b482e0"];
+    const cityCorpsIdx = new Map();
+    if (overlayMode === "corps") {
+      (s.corps || []).forEach((co, idx) => {
+        for (const ck of co.cities || []) cityCorpsIdx.set(ck, idx);
+      });
+    }
 
     const pal = SEASON_BG[seasonKey] || SEASON_BG.spring;
     baseCtx.save();
@@ -334,19 +352,55 @@ export function createMapV2(world, stage, callbacks = {}) {
     baseCtx.lineWidth = 0.65;
     baseCtx.stroke(gridPath);
 
-    // 44 territories
+    // 44 dynamic territories painted live by current ownership / corps / prosperity overlay
     const zones = sceneZones.get(s.year) || {};
     for (const c of world.cities) {
       const zPath = zones[c.key];
-      const owner = s.cities[c.key]?.owner;
+      const cityState = s.cities[c.key];
+      const owner = cityState?.owner;
       if (!zPath || !owner) continue;
+      let fillCol = factionColor(owner);
+      let strokeCol = fillCol;
+      let fillAlpha = owner === s.player ? 0.62 : 0.39;
+      let strokeAlpha = owner === s.player ? 0.85 : 0.44;
+      let lineW = owner === s.player ? 1.45 : 0.68;
+
+      if (s.vassals?.[owner]?.overlord === s.player && overlayMode === "standard") {
+        fillAlpha = 0.46;
+        strokeCol = "#e0b354";
+        strokeAlpha = 0.72;
+        lineW = 1.1;
+      } else if (overlayMode === "corps") {
+        if (owner === s.player) {
+          const ci = cityCorpsIdx.get(c.key);
+          fillCol = ci !== undefined ? CORPS_PALETTE[ci % CORPS_PALETTE.length] : "#9e937d";
+          strokeCol = ci !== undefined ? fillCol : "#d4c8ae";
+          fillAlpha = ci !== undefined ? 0.66 : 0.44;
+          lineW = 1.35;
+        } else {
+          fillAlpha = 0.24;
+          strokeAlpha = 0.3;
+        }
+      } else if (overlayMode === "economy") {
+        const b = cityState?.buildings || { farm: 1, market: 1, workshop: 0, academy: 0 };
+        const dev = (b.farm || 0) + (b.market || 0) + (b.workshop || 0) + (b.academy || 0);
+        const ord = Number.isFinite(cityState?.publicOrder) ? cityState.publicOrder : 78;
+        fillCol = dev >= 12 ? "#3bd186" : dev >= 8 ? "#6bb87a" : dev >= 4 ? "#c89f48" : "#786b54";
+        fillAlpha = owner === s.player ? 0.68 : 0.36;
+        if (owner === s.player && ord < 40) {
+          strokeCol = "#e05344";
+          strokeAlpha = 0.95;
+          lineW = 1.65;
+        }
+      }
+
       baseCtx.save();
-      baseCtx.globalAlpha = owner === s.player ? 0.56 : 0.39;
-      baseCtx.fillStyle = factionColor(owner);
+      baseCtx.globalAlpha = fillAlpha;
+      baseCtx.fillStyle = fillCol;
       baseCtx.fill(zPath, "evenodd");
-      baseCtx.globalAlpha = owner === s.player ? 0.72 : 0.42;
-      baseCtx.strokeStyle = factionColor(owner);
-      baseCtx.lineWidth = owner === s.player ? 1.15 : 0.65;
+      baseCtx.globalAlpha = strokeAlpha;
+      baseCtx.strokeStyle = strokeCol;
+      baseCtx.lineWidth = lineW;
       baseCtx.stroke(zPath);
       baseCtx.restore();
     }
@@ -765,6 +819,65 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
     }
 
+    // Delegated Military Corps strategic arrows on map
+    if ((overlayMode === "corps" || overlayMode === "standard") && Array.isArray(state.corps) && state.corps.length) {
+      const alpha = overlayMode === "corps" ? 0.92 : 0.48;
+      const lw = overlayMode === "corps" ? 2.6 : 1.7;
+      for (const co of state.corps) {
+        if (!co.cities?.length) continue;
+        let toKey = null;
+        let arrowCol = "#e85c4a";
+        let dashed = false;
+        let tag = `${co.name}`;
+        if (co.mission === "conquer_city" && co.targetCity && state.cities[co.targetCity]?.owner !== state.player) {
+          toKey = co.targetCity;
+          tag = `🎯 ${co.name}`;
+        } else if (co.mission === "conquer_faction" && co.targetFaction) {
+          const foeCities = Object.values(state.cities).filter((c) => c.owner === co.targetFaction);
+          if (foeCities.length) {
+            const c0 = cityPositions.get(co.cities[0]);
+            foeCities.sort((x, y) => {
+              const px = cityPositions.get(x.key);
+              const py = cityPositions.get(y.key);
+              return Math.hypot(px[0] - c0[0], px[1] - c0[1]) - Math.hypot(py[0] - c0[0], py[1] - c0[1]);
+            });
+            toKey = foeCities[0].key;
+            dashed = true;
+            tag = `⚔️ ${co.name}`;
+          }
+        } else if (co.mission === "logistics" && co.supplyToCity) {
+          toKey = co.supplyToCity;
+          arrowCol = "#6bd698";
+          dashed = true;
+          tag = `🚚 ${co.name}`;
+        }
+        if (!toKey) continue;
+        const tp = cityPositions.get(toKey);
+        const fromKey = co.cities.slice().sort((kA, kB) => {
+          const pA = cityPositions.get(kA);
+          const pB = cityPositions.get(kB);
+          return Math.hypot(pA[0] - tp[0], pA[1] - tp[1]) - Math.hypot(pB[0] - tp[0], pB[1] - tp[1]);
+        })[0];
+        const fp = cityPositions.get(fromKey);
+        if (!fp || !tp || fromKey === toKey) continue;
+        drawCurvedArrow(fp, tp, arrowCol, { dashed, lineWidth: lw, alpha });
+        if (overlayMode === "corps") {
+          const mx = (fp[0] + tp[0]) * 0.5;
+          const my = (fp[1] + tp[1]) * 0.5 - 12 / z;
+          ctx.save();
+          ctx.font = `700 ${Math.max(7.2, 8.6 / z)}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillStyle = "rgba(18,14,10,0.86)";
+          const tw = ctx.measureText(tag).width + 8 / z;
+          ctx.fillRect(mx - tw / 2, my - 6.5 / z, tw, 13 / z);
+          ctx.fillStyle = arrowCol === "#6bd698" ? "#bcefd0" : "#ffd6cc";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, mx, my);
+          ctx.restore();
+        }
+      }
+    }
+
     // Dynamic army supply & movement arrows
     for (const army of state.armies || []) {
       if (army.troops <= 0) continue;
@@ -1093,6 +1206,10 @@ export function createMapV2(world, stage, callbacks = {}) {
           fxList.push({ pos: ev.pos, color: "#ffb878", text: "🧱 关隘受阻!", start: now, duration: 1400 });
         } else if (ev.kind === "fort_destroyed") {
           fxList.push({ pos: ev.pos, color: "#ff6648", text: "💥 寨堡拔除!", start: now, duration: 1550 });
+        } else if (ev.kind === "duel") {
+          fxList.push({ pos: ev.pos, color: "#ffe074", text: "⚔️ 阵前斗将!", start: now, duration: 1800 });
+        } else if (ev.kind === "vassal" || ev.kind === "doctrine" || ev.kind === "mission_done") {
+          fxList.push({ pos: ev.pos, color: "#f6d27a", text: "👑 大势所趋!", start: now, duration: 1850 });
         }
       }
 

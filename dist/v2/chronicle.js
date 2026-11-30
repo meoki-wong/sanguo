@@ -1,6 +1,6 @@
 // 经略三国 3.0 — 战役明细战报卡 / 天下大势曲线 / 外交关系矩阵 / 疆域演进回放
 
-import { activeTreaty, cityNameV2, factionColor, factionNameV2, formatCalendar } from "./constants.js";
+import { activeTreaty, cityNameV2, factionColor, factionNameV2, formatCalendar, isVassalRelation } from "./constants.js";
 
 function escHtml(s = "") {
   return String(s).replace(/[&<>"']/g, (m) => ({
@@ -173,6 +173,10 @@ export function renderDiploMatrixHtml(world, state) {
               <th><span class="v2-fac-dot" style="background:${factionColor(row.fk)}"></span>${escHtml(row.name)} <small>(${row.cities})</small></th>
               ${activeFactions.map((col) => {
                 if (row.fk === col.fk) return `<td class="self">—</td>`;
+                if (isVassalRelation(state, row.fk, col.fk)) {
+                  const isOverlord = state.vassals?.[col.fk]?.overlord === row.fk;
+                  return `<td class="vassal" title="${isOverlord ? "宗主国" : "附庸藩属"}">${isOverlord ? "主" : "藩"}</td>`;
+                }
                 const tr = activeTreaty(state, row.fk, col.fk);
                 if (tr?.kind === "alliance") return `<td class="ally" title="同盟尚余 ${tr.expires - state.turn} 旬">盟</td>`;
                 if (tr?.kind === "truce") return `<td class="truce" title="停战尚余 ${tr.expires - state.turn} 旬">停</td>`;
@@ -238,5 +242,51 @@ export function renderReplayMapSvg(world, state, snapIndex = -1) {
         ${roadLines.join("")}
         ${cityDots}
       </svg>
+    </div>`;
+}
+
+/**
+ * 渲染终局与大势奏报中的「名将功勋前三榜」与「十大名战役」回顾
+ */
+export function renderHallOfFameHtml(world, state) {
+  const player = state?.player;
+  const topOfficers = Object.values(state?.officers || {})
+    .filter((o) => o.faction === player && !o.capturedBy)
+    .sort((a, b) => (b.merit || 0) - (a.merit || 0) || (b.wins || 0) - (a.wins || 0))
+    .slice(0, 3);
+
+  const medals = ["🥇", "🥈", "🥉"];
+  const offHtml = topOfficers.map((o, idx) => {
+    const items = Object.values(state?.treasures || {})
+      .filter((t) => t.holderKey === o.key)
+      .map((t) => t.id);
+    return `
+      <div class="v2-row-card">
+        <div class="v2-row-top">
+          <strong>${medals[idx] || "🎖️"} ${escHtml(o.name)}</strong>
+          <span class="v2-badge">功勋 ${o.merit || 0}</span>
+        </div>
+        <div class="v2-muted">统${o.command} · 武${o.might} · 政${o.governance} · 胜${o.wins || 0} / 守${o.defenses || 0}${items.length ? ` · 佩宝 ${items.length} 件` : ""}</div>
+      </div>`;
+  }).join("");
+
+  const topBattles = (state?.battleReports || []).slice(0, 6);
+  const battlesHtml = topBattles.length ? `
+    <div style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.35rem">
+      ${topBattles.map((r) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;font-size:0.78rem;padding:0.3rem 0.45rem;border-radius:7px;background:rgba(255,255,255,0.04)">
+          <span><strong>${escHtml(r.title)}</strong>（${escHtml(r.location)}）</span>
+          <span class="v2-muted">第${r.turn}旬</span>
+        </div>`).join("")}
+    </div>` : `<p class="v2-muted">尚未录得大型野战与攻城战报。</p>`;
+
+  return `
+    <div class="v2-card">
+      <div class="v2-card-head"><h3>🏆 群雄名将功勋榜</h3><span class="v2-badge">定鼎三甲</span></div>
+      <div class="v2-list-grid">${offHtml}</div>
+    </div>
+    <div class="v2-card">
+      <div class="v2-card-head"><h3>⚔️ 天下名战役纪要</h3></div>
+      ${battlesHtml}
     </div>`;
 }

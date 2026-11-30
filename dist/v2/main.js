@@ -186,8 +186,11 @@ async function boot() {
         return;
       }
       const evs = stepOneDekad();
-      if (state.outcome !== "ongoing" || state.pendingEvent) {
-        stopFlow(state.pendingEvent ? `📜 时局重大抉择：「${state.pendingEvent.title}」` : "");
+      if (state.outcome !== "ongoing" || state.pendingEvent || state.pendingDuel) {
+        const reason = state.pendingEvent
+          ? `📜 时局重大抉择：「${state.pendingEvent.title}」`
+          : state.pendingDuel ? "⚔️ 阵前名将挑阵，请主公定夺！" : "";
+        stopFlow(reason);
         return;
       }
       const pauseMode = state.autoPauseMode || "major";
@@ -218,7 +221,7 @@ async function boot() {
       stopFlow();
       return;
     }
-    if (state.outcome !== "ongoing" || document.querySelector("dialog[open]") || state.pendingEvent) return;
+    if (state.outcome !== "ongoing" || document.querySelector("dialog[open]") || state.pendingEvent || state.pendingDuel) return;
     flowing = true;
     syncFlowUi();
     scheduleNextFlowTick(160);
@@ -231,6 +234,11 @@ async function boot() {
       ui.renderEventDialog?.();
       return [];
     }
+    if (state.pendingDuel) {
+      stopFlow();
+      ui.renderDuelDialog?.();
+      return [];
+    }
     const prev = state;
     const next = advanceDekad(world, state);
     setState(next);
@@ -238,12 +246,18 @@ async function boot() {
     const evs = next.lastTurnEvents || [];
     const hasCapture = evs.some((e) => e.kind === "capture");
     const hasTrap = evs.some((e) => e.kind === "trap");
-    const hasBattle = evs.some((e) => e.kind === "field_battle" || e.kind === "siege_tick" || e.kind === "siege_start" || e.kind === "battle_art");
+    const hasBattle = evs.some((e) => e.kind === "field_battle" || e.kind === "siege_tick" || e.kind === "siege_start" || e.kind === "battle_art" || e.kind === "duel");
     sound?.play?.(hasCapture ? "capture" : hasTrap ? "fire" : hasBattle ? "siege" : "turn");
 
+    const epicEv = evs.find((e) => (
+      ["capture", "battle_art", "duel", "vassal", "mission_done", "doctrine"].includes(e.kind)
+      && (!e.faction || e.faction === next.player || e.participants?.includes(next.player))
+    ));
+    if (epicEv) ui.showEpicBanner?.(epicEv);
+
     const topEv = evs.find((e) => e.kind === "dilemma" || e.kind === "capture")
-      || evs.find((e) => e.kind === "battle_art" || e.kind === "trap" || e.kind === "field_battle")
-      || evs.find((e) => e.kind === "siege_start" || e.kind === "supply_cut")
+      || evs.find((e) => e.kind === "battle_art" || e.kind === "duel" || e.kind === "trap" || e.kind === "field_battle")
+      || evs.find((e) => e.kind === "siege_start" || e.kind === "supply_cut" || e.kind === "vassal" || e.kind === "mission_done")
       || evs[0];
     if (topEv) ui.showTicker(topEv.text);
 
@@ -252,6 +266,9 @@ async function boot() {
     if (next.pendingEvent) {
       stopFlow();
       ui.renderEventDialog?.();
+    } else if (next.pendingDuel) {
+      stopFlow();
+      ui.renderDuelDialog?.();
     }
     return evs;
   }
@@ -271,7 +288,7 @@ async function boot() {
     if (flowing) scheduleNextFlowTick();
   });
 
-  for (const id of ["open-cabinet", "open-court", "open-log", "open-menu", "seal-btn"]) {
+  for (const id of ["open-cabinet", "open-court", "open-log", "open-menu", "seal-btn", "mob-nav-cabinet", "mob-nav-corps", "mob-nav-court", "mob-nav-menu"]) {
     $(id)?.addEventListener("click", () => {
       if (flowing) stopFlow();
     }, { capture: true });
@@ -346,6 +363,8 @@ async function boot() {
   ui.selectCity(firstPlayerCity, { expandMobile: false, focusMap: false });
   if (state.pendingEvent) {
     ui.renderEventDialog?.();
+  } else if (state.pendingDuel) {
+    ui.renderDuelDialog?.();
   }
 }
 
