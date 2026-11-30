@@ -57,6 +57,25 @@ import {
   factionDoctrineFor, getPlayerVassals, initCampaignMissions, processVassalsMonthly,
   releaseVassal,
 } from "./factions.js";
+import {
+  ELITE_UNITS_V7, REFORM_BRANCHES_V7, REFORM_TREE_V7, adoptReform, assignCityEliteUnit,
+  availableEliteUnits, computeReformBonuses, ensureV7State, hasReform, nativeEliteForFaction,
+  tickReformPointsMonthly,
+} from "./reforms.js";
+import {
+  SPY_OPS_V7, executeSpyOp, getSpyInCity, maxSpySlots, plantSpy, recallSpy,
+  requiredInfiltration, tickSpiesDekad,
+} from "./espionage.js";
+import {
+  maybeTriggerAiEnvoy, resolveEnvoyChoice,
+} from "./envoys.js";
+import {
+  TACTICAL_COMMANDS_V7, applyTacticalBattleOutcome, autoResolveTacticalSpec,
+  buildTacticalBattleSpec, mountTacticalBattleCanvas,
+} from "./tactical.js";
+import {
+  HERO_PORTRAIT_FILES, heroPortraitUrl, renderFactionCrestHtml, renderOfficerAvatarHtml,
+} from "./portraits.js";
 
 export {
   MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE, activeTreaty, armyWorldPosition,
@@ -109,6 +128,23 @@ export {
   countControlledAndVassalCities, demandVassalage, evaluateCampaignMissions, evaluateVassalDemand,
   factionDoctrineFor, getPlayerVassals, initCampaignMissions, releaseVassal,
 } from "./factions.js";
+export {
+  ELITE_UNITS_V7, REFORM_BRANCHES_V7, REFORM_TREE_V7, adoptReform, assignCityEliteUnit,
+  availableEliteUnits, computeReformBonuses, ensureV7State, hasReform, nativeEliteForFaction,
+} from "./reforms.js";
+export {
+  SPY_OPS_V7, executeSpyOp, getSpyInCity, maxSpySlots, plantSpy, recallSpy, requiredInfiltration,
+} from "./espionage.js";
+export {
+  maybeTriggerAiEnvoy, resolveEnvoyChoice,
+} from "./envoys.js";
+export {
+  TACTICAL_COMMANDS_V7, applyTacticalBattleOutcome, autoResolveTacticalSpec,
+  buildTacticalBattleSpec, mountTacticalBattleCanvas,
+} from "./tactical.js";
+export {
+  HERO_PORTRAIT_FILES, heroPortraitUrl, renderFactionCrestHtml, renderOfficerAvatarHtml,
+} from "./portraits.js";
 
 export const V2_VERSION = 2;
 
@@ -327,7 +363,7 @@ export function createGameV2(world, year, playerFaction, { difficulty = "standar
     outcome: "ongoing",
   };
   state.sealFaction = initialSealFaction(state, year);
-  ensureV4State(state);
+  ensureV7State(state);
   initTreasuresV6(state);
   initCampaignMissions(world, state);
   spawnWanderingHeroes(world, state, []);
@@ -407,6 +443,7 @@ export function dispatchArmy(world, state, { from, to, officer, deputy = null, f
     formation: resolvedForm,
   });
   army.specialtyTag = specTag;
+  army.eliteUnit = fromCity.eliteUnit || null;
   offObj.armyId = army.id;
   if (depObj) depObj.armyId = army.id;
   next.armies.push(army);
@@ -961,8 +998,12 @@ function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } =
   const specMultA = (a.specialtyTag === "horse" && a.troopType === "cavalry") || (a.specialtyTag === "shipyard" && a.troopType === "navy") ? 1.12 : 1;
   const specMultB = (b.specialtyTag === "horse" && b.troopType === "cavalry") || (b.specialtyTag === "shipyard" && b.troopType === "navy") ? 1.12 : 1;
   const courtMultA = computeCourtBonuses(state, a.faction).combatMult
+    * computeReformBonuses(state, a.faction).combatMult
+    * (a.eliteUnit && ELITE_UNITS_V7[a.eliteUnit] ? ELITE_UNITS_V7[a.eliteUnit].atkMult : 1)
     * (1 + Math.min(0.25, (state.cities[a.depot || a.from]?.buildings?.workshop || 0) * 0.05));
   const courtMultB = computeCourtBonuses(state, b.faction).combatMult
+    * computeReformBonuses(state, b.faction).combatMult
+    * (b.eliteUnit && ELITE_UNITS_V7[b.eliteUnit] ? ELITE_UNITS_V7[b.eliteUnit].atkMult : 1)
     * (1 + Math.min(0.25, (state.cities[b.depot || b.from]?.buildings?.workshop || 0) * 0.05));
 
   const powA = Math.max(1, a.troops) * cAB.mult * officerPowerMult(state, offA, false, false, terrain)
@@ -1369,10 +1410,13 @@ function resolveSieges(world, state, events) {
       const pow = a.troops * counter.mult * officerPowerMult(state, offObj, true, false, "plain")
         * depMult * attBond.atkMult * (0.72 + a.morale * 0.0038) * (a.supplyCut ? 0.72 : 1) * encircleBonus
         * computeCourtBonuses(state, a.faction).combatMult
+        * computeReformBonuses(state, a.faction).combatMult
+        * (a.eliteUnit && ELITE_UNITS_V7[a.eliteUnit] ? ELITE_UNITS_V7[a.eliteUnit].atkMult : 1)
         * (a.faction !== state.player ? DIFFICULTY_MODES[state.difficulty || "standard"].aiAtkMult : 1);
 
       weightedAttPow += pow;
-      avgWallDmgMult += st.wallDmgMult * share * tSpec.siegeMult * form.siegeMult * arsenalBonus * thunderMult;
+      const eliteSiegeMult = a.eliteUnit && ELITE_UNITS_V7[a.eliteUnit] ? ELITE_UNITS_V7[a.eliteUnit].siegeMult : 1;
+      avgWallDmgMult += st.wallDmgMult * share * tSpec.siegeMult * form.siegeMult * arsenalBonus * thunderMult * computeReformBonuses(state, a.faction).siegeMult * eliteSiegeMult;
       maxFoodDrain = Math.max(maxFoodDrain, st.foodDrain);
       avgAttLossMult += st.attLossMult * share * attBond.lossMult * form.lossMult;
       avgDefLossMult += st.defLossMult * share;
@@ -1455,23 +1499,24 @@ function applyMonthlyGovernance(world, state, events) {
 
     const tax = TAX_LEVELS_V4[fac.taxLevel || "normal"] || TAX_LEVELS_V4.normal;
     const court = computeCourtBonuses(state, city.owner);
+    const refB = computeReformBonuses(state, city.owner);
     const regGov = computeRegionalGovernorBonus(state, city);
     const gov = city.governor ? state.officers[city.governor] : null;
     const govBonus = 1 + ((gov?.governance ?? 55) - 55) * 0.004 + (gov?.traits?.includes("farming") ? 0.08 : 0);
     const underSiege = Boolean(state.sieges[city.key]);
 
-    const orderShift = tax.orderDelta + (b.academy || 0) * CITY_BUILDINGS_V4.academy.orderPerLv + court.orderBonus + regGov.orderBonus + (underSiege ? -8 : 0);
+    const orderShift = tax.orderDelta + (b.academy || 0) * CITY_BUILDINGS_V4.academy.orderPerLv + court.orderBonus + regGov.orderBonus + (refB.orderBonus || 0) + (underSiege ? -8 : 0);
     city.publicOrder = clamp((Number.isFinite(city.publicOrder) ? city.publicOrder : 78) + orderShift, 0, 100);
 
     if (!underSiege) {
       const standingMult = hasDecree(state, city.owner, "standing_army") ? (1 + (NATIONAL_DECREES_V2.standing_army.recruitMult ?? 0.3)) : 1;
       const ironWallRepairMult = hasDecree(state, city.owner, "iron_walls") ? (1 + (NATIONAL_DECREES_V2.iron_walls.wallRepairMult ?? 0.35)) : 1;
-      const moraleFloor = hasDecree(state, city.owner, "imperial_edict") ? (NATIONAL_DECREES_V2.imperial_edict.moraleFloor ?? 75) : 40;
+      const moraleFloor = Math.max(refB.moraleFloor || 40, hasDecree(state, city.owner, "imperial_edict") ? (NATIONAL_DECREES_V2.imperial_edict.moraleFloor ?? 75) : 40);
 
-      const cap = 2400 + tier.level * 480 + (b.farm || 0) * CITY_BUILDINGS_V4.farm.troopCapPerLv;
+      const cap = 2400 + tier.level * 480 + (b.farm || 0) * CITY_BUILDINGS_V4.farm.troopCapPerLv + (refB.troopCapFlat || 0);
       const workshopRecMult = 1 + (b.workshop || 0) * CITY_BUILDINGS_V4.workshop.recruitPerLv;
       if (city.troops < cap) {
-        const rec = Math.round(92 * pol.recruitRate * govBonus * workshopRecMult * court.recruitMult * regGov.recruitMult * standingMult);
+        const rec = Math.round(92 * pol.recruitRate * govBonus * workshopRecMult * court.recruitMult * regGov.recruitMult * standingMult * (refB.recruitMult || 1));
         city.troops = Math.min(cap, city.troops + rec);
       }
       city.wall = Math.min(city.wallMax, city.wall + Math.round(pol.wallRepair * ironWallRepairMult));
@@ -1527,7 +1572,8 @@ function applyMonthlyGovernance(world, state, events) {
     const court = computeCourtBonuses(state, off.faction);
     const tax = TAX_LEVELS_V4[fac.taxLevel || "normal"] || TAX_LEVELS_V4.normal;
     const nineRanksDelta = hasDecree(state, off.faction, "nine_ranks") ? (NATIONAL_DECREES_V2.nine_ranks.monthlyLoyalty ?? 2) : 0;
-    const totalLoyaltyDelta = nineRanksDelta + court.heirLoyaltyMonthly + tax.loyaltyDelta;
+    const reformLoyaltyDelta = computeReformBonuses(state, off.faction).loyaltyMonthly || 0;
+    const totalLoyaltyDelta = nineRanksDelta + reformLoyaltyDelta + court.heirLoyaltyMonthly + tax.loyaltyDelta;
     if (totalLoyaltyDelta !== 0) {
       off.loyalty = clamp(off.loyalty + totalLoyaltyDelta, 0, 100);
     }
@@ -1709,9 +1755,9 @@ export function checkOutcome(state) {
 /**
  * 核心推进函数：推进一旬
  */
-export function advanceDekad(world, state, { skipAi = false, skipCorps = false } = {}) {
+export function advanceDekad(world, state, { skipAi = false, skipCorps = false, allowTacticalPrompt = false } = {}) {
   if (state.outcome !== "ongoing") return state;
-  let next = ensurePhase2State(structuredClone(state));
+  let next = ensureV7State(ensurePhase2State(structuredClone(state)));
   for (const ck of Object.keys(next.cities || {})) {
     if (!next.cities[ck].region) {
       next.cities[ck].region = cityByKey(world, ck)?.region || "中原与淮北";
@@ -1724,6 +1770,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false }
 
   tickOfficerTransfers(world, next, events);
   tickCityConstructions(world, next, events);
+  tickSpiesDekad(world, next, events);
 
   if (!skipAi) {
     planAiDekad(world, next);
@@ -2003,10 +2050,37 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false }
     recordHistorySnapshot(world, next);
   }
 
+  // 4.5 Prompt optional interactive Tactical Battle on major player engagements/sieges in live play
+  if (allowTacticalPrompt && next.tacticalMode !== "auto" && !next.pendingTacticalBattle && !next.pendingEvent && !next.pendingDuel && !next.pendingEnvoy) {
+    const newMajorSiege = events.find((e) => (
+      e.kind === "siege_start"
+      && e.city
+      && next.sieges?.[e.city]
+      && (e.faction === next.player || next.cities[e.city]?.owner === next.player)
+    ));
+    if (newMajorSiege) {
+      const spec = buildTacticalBattleSpec(world, next, { kind: "siege", cityKey: newMajorSiege.city });
+      if (spec && spec.playerSide.troops >= 450 && spec.enemySide.troops >= 350) {
+        next.pendingTacticalBattle = spec;
+      }
+    }
+    if (!next.pendingTacticalBattle) {
+      const pEngaged = next.armies.find((a) => a.faction === next.player && a.stance === "engaged" && a.engagedWith && a.troops >= 500);
+      if (pEngaged) {
+        const foe = next.armies.find((x) => x.id === pEngaged.engagedWith && x.troops >= 450);
+        if (foe) {
+          const spec = buildTacticalBattleSpec(world, next, { kind: "field", playerArmyId: pEngaged.id, enemyArmyId: foe.id });
+          if (spec) next.pendingTacticalBattle = spec;
+        }
+      }
+    }
+  }
+
   // 5. Monthly governance, auto-governance, logistics links, hero spawns, coalition & Three Kingdoms climax (every 3 dekads)
   if (next.turn % 3 === 0) {
     next.dismissedCabinetIds = [];
     next.doctrinePoints = clamp((next.doctrinePoints || 0) + 6, 0, 100);
+    tickReformPointsMonthly(next);
     if (factionDoctrineFor(next.player).id === "shu") {
       for (const c of Object.values(next.cities)) {
         if (c.owner === next.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 4, 0, 100);
@@ -2025,6 +2099,9 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false }
     recordHistorySnapshot(world, next);
     if (!skipAi) {
       maybeTriggerEvent(world, next, events);
+      if (!next.pendingEvent && !next.pendingDuel && !next.pendingTacticalBattle) {
+        maybeTriggerAiEnvoy(world, next, events);
+      }
     }
   }
 
@@ -2151,7 +2228,7 @@ export function deserializeStateV2(world, raw) {
   if (!parsed.factions[parsed.player]) {
     throw new Error("存档玩家势力无效。");
   }
-  const restored = ensurePhase2State(parsed);
+  const restored = ensureV7State(ensurePhase2State(parsed));
   for (const ck of Object.keys(restored.cities || {})) {
     if (!restored.cities[ck].region) {
       restored.cities[ck].region = cityByKey(world, ck)?.region || "中原与淮北";
@@ -2160,4 +2237,53 @@ export function deserializeStateV2(world, raw) {
   initTreasuresV6(restored);
   initCampaignMissions(world, restored);
   return restored;
+}
+
+export function setTacticalMode(state, mode = "major") {
+  const next = ensureV7State(structuredClone(state));
+  next.tacticalMode = mode === "auto" ? "auto" : "major";
+  return next;
+}
+
+export function setWeatherFxEnabled(state, enabled = true) {
+  const next = ensureV7State(structuredClone(state));
+  next.weatherFxEnabled = Boolean(enabled);
+  return next;
+}
+
+export function launchTacticalBattleForCity(world, state, cityKey) {
+  const next = ensureV7State(structuredClone(state));
+  const spec = buildTacticalBattleSpec(world, next, { kind: "siege", cityKey });
+  if (!spec) throw new Error("该城池当前暂无正在进行的围城决战。");
+  next.pendingTacticalBattle = spec;
+  return next;
+}
+
+export function launchTacticalBattleForArmy(world, state, armyId) {
+  const next = ensureV7State(structuredClone(state));
+  const army = next.armies.find((a) => a.id === armyId && a.troops > 0);
+  if (!army) throw new Error("未找到可亲临督战的在役军团。");
+  if (army.stance === "besiege" && army.targetCity) {
+    return launchTacticalBattleForCity(world, next, army.targetCity);
+  }
+  if (army.engagedWith) {
+    const pId = army.faction === next.player ? army.id : army.engagedWith;
+    const eId = army.faction === next.player ? army.engagedWith : army.id;
+    const spec = buildTacticalBattleSpec(world, next, { kind: "field", playerArmyId: pId, enemyArmyId: eId });
+    if (spec) {
+      next.pendingTacticalBattle = spec;
+      return next;
+    }
+  }
+  throw new Error("仅可对正在交锋或围城中的军团发动亲临会战指挥。");
+}
+
+export function resolvePendingTacticalBattle(world, state, result = null) {
+  const next = ensureV7State(structuredClone(state));
+  const spec = next.pendingTacticalBattle;
+  if (!spec) throw new Error("当前暂无待决的战术会战。");
+  const outcome = result || autoResolveTacticalSpec(spec);
+  const resolved = applyTacticalBattleOutcome(world, next, spec, outcome);
+  checkOutcome(resolved);
+  return resolved;
 }

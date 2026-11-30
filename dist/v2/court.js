@@ -265,7 +265,8 @@ export function computeFactionPrestige(state, factionKey) {
   const holdsEmp = Boolean(state.emperorCity && state.cities[state.emperorCity]?.owner === factionKey);
   const holdsSeal = state.sealFaction === factionKey;
   const raw = cityCount * 32 + totalDev * 12 + wins * 18 + (holdsEmp ? 120 : 0) + (holdsSeal ? 90 : 0);
-  const mult = computeCourtBonuses(state, factionKey).prestigeMult;
+  const reformPrestigeMult = state.reforms?.[factionKey]?.includes("mandate_of_heaven") ? 1.25 : 1;
+  const mult = computeCourtBonuses(state, factionKey).prestigeMult * reformPrestigeMult;
   return Math.round(raw * mult);
 }
 
@@ -569,6 +570,10 @@ export function estimateFactionEconomy(state, factionKey) {
     : 1.02;
   const hasTuntian = Boolean(state.decrees?.[factionKey]?.includes("tuntian"));
   const tuntianMult = hasTuntian ? (1 + (NATIONAL_DECREES_V2.tuntian?.grainMult ?? 0.25)) : 1;
+  const refList = state.reforms?.[factionKey] || [];
+  const refTreasuryMult = 1 + (refList.includes("salt_iron_monopoly") ? 0.18 : 0) + (refList.includes("grand_canal_trade") ? 0.14 : 0);
+  const refGrainMult = 1 + (refList.includes("tuntian_farming") ? 0.14 : 0) + (refList.includes("grand_canal_trade") ? 0.14 : 0);
+  const refCorruptionCut = refList.includes("grand_canal_trade") ? 0.15 : 0;
 
   let grossTreasury = 0;
   let grossGrain = 0;
@@ -600,8 +605,8 @@ export function estimateFactionEconomy(state, factionKey) {
     const marketMult = 1 + (b.market || 0) * CITY_BUILDINGS_V4.market.treasuryBonusPerLv;
     const regGov = computeRegionalGovernorBonus(state, city);
 
-    const cT = Math.round((8 + tier.level * 2.5) * marketMult * pol.treasuryMult * govBonus * ecoMult * specTM * tax.treasuryMult * court.treasuryMult * regGov.treasuryMult);
-    const cG = Math.round((9 + tier.level * 2.8) * farmMult * pol.grainMult * govBonus * ecoMult * specGM * tax.grainMult * tuntianMult * court.grainMult * regGov.grainMult);
+    const cT = Math.round((8 + tier.level * 2.5) * marketMult * pol.treasuryMult * govBonus * ecoMult * specTM * tax.treasuryMult * court.treasuryMult * regGov.treasuryMult * refTreasuryMult);
+    const cG = Math.round((9 + tier.level * 2.8) * farmMult * pol.grainMult * govBonus * ecoMult * specGM * tax.grainMult * tuntianMult * court.grainMult * regGov.grainMult * refGrainMult);
     grossTreasury += cT;
     grossGrain += cG;
   }
@@ -613,7 +618,7 @@ export function estimateFactionEconomy(state, factionKey) {
 
   const rawCorruption = Math.max(0, (cityCount - 8) * 0.018);
   const academyCut = totalAcademy * 0.012;
-  const corruptionRate = clamp(rawCorruption - court.corruptionCut - academyCut, 0, 0.35);
+  const corruptionRate = clamp(rawCorruption - court.corruptionCut - academyCut - refCorruptionCut, 0, 0.35);
   const corruptionLoss = Math.round(grossTreasury * corruptionRate);
 
   const upkeepTreasury = Math.round(((garrisonTroops * 1.9 + fieldTroops * 3.6) / 1000) * court.upkeepDiscount);

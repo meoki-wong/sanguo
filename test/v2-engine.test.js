@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { enrichWorld } from "../dist/personnel.js";
 import {
@@ -7,30 +7,36 @@ import {
   edgeKey, formatCalendar, imperialRankForCities, roadTerrain, troopCounterEffect,
 } from "../dist/v2/constants.js";
 import {
-  AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, CORPS_MISSIONS, COURT_OFFICES_V4, EMPEROR_EDICTS_V3,
-  FACTION_DOCTRINES_V6, GOVERNOR_DIRECTIVES, OFFICER_ARCHETYPES_V6, OPENING_DEV_DEKADS,
-  PRESTIGE_RANKS_V4, TAX_LEVELS_V4, TREASURES_V6, WANDERING_HEROES_V3, activateFactionDoctrine,
-  activeTreaty, advanceDekad, aiPersonalityFor, annexVassal, appointCourtOffice,
-  appointRegionalGovernor, approveAllCabinet, approveCabinetProposal, assignCityToCorps,
-  availableOfficersInCity, batchSetCityPolicy, bribeDefection, buildCabinetBriefings, buildFort,
-  buildingBuildDekads, buildingUpgradeCost, canBuildFort, castStratagem, checkOutcome,
-  checkSupplyLine, cityTierInfo, claimMissionReward, clearSupplyLink, computeCourtBonuses,
-  computeFactionPrestige, computeOfficerSatisfaction, computeRegionalGovernorBonus,
-  computeThreats, createCorps, createGameV2, demandVassalage, demolishFort, deserializeStateV2,
-  disbandCorps, dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
+  AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
+  EMPEROR_EDICTS_V3, FACTION_DOCTRINES_V6, GOVERNOR_DIRECTIVES, HERO_PORTRAIT_FILES,
+  HISTORICAL_EVENTS_V3, OFFICER_ARCHETYPES_V6, OPENING_DEV_DEKADS, PRESTIGE_RANKS_V4,
+  REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7, TACTICAL_COMMANDS_V7, TAX_LEVELS_V4,
+  TREASURES_V6, WANDERING_HEROES_V3, activateFactionDoctrine, activeTreaty, adoptReform,
+  advanceDekad, aiPersonalityFor, annexVassal, appointCourtOffice, appointRegionalGovernor,
+  approveAllCabinet, approveCabinetProposal, assignCityEliteUnit, assignCityToCorps,
+  availableEliteUnits, availableOfficersInCity, batchSetCityPolicy, bribeDefection,
+  buildCabinetBriefings, buildFort, buildTacticalBattleSpec, buildingBuildDekads,
+  buildingUpgradeCost, canBuildFort, castStratagem, checkOutcome, checkSupplyLine, cityTierInfo,
+  claimMissionReward, clearSupplyLink, computeCourtBonuses, computeFactionPrestige,
+  computeOfficerSatisfaction, computeReformBonuses, computeRegionalGovernorBonus, computeThreats,
+  createCorps, createGameV2, demandVassalage, demolishFort, deserializeStateV2, disbandCorps,
+  dismissCabinetProposal, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
   estimateFactionEconomy, evaluateCampaignMissions, evaluateDeal, evaluateVassalDemand,
-  executeDiplomacy, factionDoctrineFor, findRoadPath, getCorpsForCity, getOfficersInCorps,
-  getPlayerRegions, getPlayerVassals, grantTreasure, hasDecree, initTreasuresV6, isHostileV2,
-  isVassalRelation, issueImperialEdict, launchCoordinatedAttack, layCityTrap, maybeTriggerDuel,
-  officerBattleArt, officerTreasureBonus, planCoordinatedAttack, prestigeRankForFaction,
-  previewCityRecruit, previewSmartDispatch, proposeDeal, rankProgressForFaction,
-  recallOfficerFromCorps, recruitCityTroops, recruitWanderingOfficer, redirectArmy,
-  refreshCabinetInbox, releaseVassal, renderDiploMatrixHtml, renderHallOfFameHtml,
-  renderPowerChartSvg, renderReplayMapSvg, repairFort, resolveCaptive, resolveDuelChoice,
-  resolveEventChoice, revokeTreasure, rewardOfficer, sendOfficerToCorps, serializeStateV2,
-  setAutoGovernance, setAutoPauseMode, setCityPolicy, setCitySiegeDefense, setCityTroopType,
-  setSupplyLink, setTaxLevel, smartAutoDispatch, sowDiscord, stratagemCooldownLeft,
-  transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
+  executeDiplomacy, executeSpyOp, factionDoctrineFor, findRoadPath, getCorpsForCity,
+  getOfficersInCorps, getPlayerRegions, getPlayerVassals, getSpyInCity, grantTreasure, hasDecree,
+  hasReform, initTreasuresV6, isHostileV2, isVassalRelation, issueImperialEdict,
+  launchCoordinatedAttack, launchTacticalBattleForCity, layCityTrap, maxSpySlots,
+  maybeTriggerAiEnvoy, maybeTriggerDuel, officerBattleArt, officerTreasureBonus,
+  planCoordinatedAttack, plantSpy, prestigeRankForFaction, previewCityRecruit,
+  previewSmartDispatch, proposeDeal, rankProgressForFaction, recallOfficerFromCorps, recallSpy,
+  recruitCityTroops, recruitWanderingOfficer, redirectArmy, refreshCabinetInbox, releaseVassal,
+  renderDiploMatrixHtml, renderFactionCrestHtml, renderHallOfFameHtml, renderOfficerAvatarHtml,
+  renderPowerChartSvg, renderReplayMapSvg, repairFort, requiredInfiltration, resolveCaptive,
+  resolveDuelChoice, resolveEnvoyChoice, resolveEventChoice, resolvePendingTacticalBattle,
+  revokeTreasure, rewardOfficer, sendOfficerToCorps, serializeStateV2, setAutoGovernance,
+  setAutoPauseMode, setCityPolicy, setCitySiegeDefense, setCityTroopType, setSupplyLink,
+  setTacticalMode, setTaxLevel, setWeatherFxEnabled, smartAutoDispatch, sowDiscord,
+  stratagemCooldownLeft, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "../dist/v2/engine.js";
 import { spawnWanderingHeroes } from "../dist/v2/arts.js";
 import { maybeTriggerEvent } from "../dist/v2/events.js";
@@ -1387,4 +1393,195 @@ test("6.0 附庸国逼降纳贡、和平归并、统一胜局判定与旧档兼�
   assert.ok(Array.isArray(restored.missions) && restored.missions.length === 4);
   assert.deepEqual(restored.vassals, {});
   assert.equal(restored.pendingDuel, null);
+});
+
+test("7.0 四脉变法科技树、六大王牌特种兵编练与出征继承", () => {
+  assert.equal(REFORM_BRANCHES_V7.length, 4);
+  assert.equal(Object.keys(REFORM_TREE_V7).length, 12);
+  assert.equal(Object.keys(ELITE_UNITS_V7).length, 6);
+
+  let st = createGameV2(world, 199, "cao");
+  assert.equal(availableEliteUnits(st, "cao").length, 0);
+  assert.throws(() => adoptReform(world, st, "elite_guard_charter"), /前置变法/);
+
+  st.reformPoints.cao = 120;
+  st.factions.cao.treasury = 400;
+  const econBefore = estimateFactionEconomy(st, "cao");
+  st = adoptReform(world, st, "tuntian_farming");
+  st = adoptReform(world, st, "salt_iron_monopoly");
+  const econAfter = estimateFactionEconomy(st, "cao");
+  assert.equal(hasReform(st, "cao", "salt_iron_monopoly"), true);
+  assert.ok(econAfter.grossGrain > econBefore.grossGrain);
+  assert.ok(econAfter.grossTreasury > econBefore.grossTreasury);
+
+  // Military branch unlocks native elite (虎豹骑) then all 6 elites
+  st = adoptReform(world, st, "strict_drilling");
+  assert.equal(availableEliteUnits(st, "cao").length, 1);
+  assert.equal(availableEliteUnits(st, "cao")[0].id, "hubao");
+  st = adoptReform(world, st, "elite_guard_charter");
+  assert.equal(availableEliteUnits(st, "cao").length, 6);
+
+  const ownCity = Object.values(st.cities).find((c) => c.owner === "cao" && c.troops >= 1400 && availableOfficersInCity(st, c.key, "cao").length > 0);
+  assert.ok(ownCity);
+  st = assignCityEliteUnit(world, st, ownCity.key, "hubao");
+  assert.equal(st.cities[ownCity.key].eliteUnit, "hubao");
+  assert.equal(st.cities[ownCity.key].troopType, "cavalry");
+
+  const off = availableOfficersInCity(st, ownCity.key, "cao")[0];
+  const dest = world.cities.find((c) => c.key === ownCity.key).links[0];
+  st.factions.cao.grain += 200;
+  st = dispatchArmy(world, st, { from: ownCity.key, to: dest, officer: off.key, troops: 700, troopType: "cavalry" });
+  assert.equal(st.armies[0].eliteUnit, "hubao");
+  assert.ok(computeReformBonuses(st, "cao").combatMult > 1.1);
+});
+
+test("7.0 潜伏暗桩谍网：渗透积蓄、火烧粮仓、策动兵变与内应开城", () => {
+  let st = createGameV2(world, 199, "cao");
+  assert.equal(maxSpySlots(st, "cao"), 2);
+  st.reformPoints.cao = 100;
+  st.factions.cao.treasury = 300;
+  st = adoptReform(world, st, "secret_bureau");
+  assert.equal(maxSpySlots(st, "cao"), 4);
+
+  const foes = Object.values(st.cities).filter((c) => c.owner !== "cao" && c.troops >= 1000).slice(0, 3);
+  assert.equal(foes.length, 3);
+  st = plantSpy(world, st, foes[0].key);
+  st = plantSpy(world, st, foes[1].key);
+  st = plantSpy(world, st, foes[2].key);
+  assert.equal(st.spies.length, 3);
+  assert.ok(getSpyInCity(st, foes[0].key).infiltration >= 20);
+
+  // Advance 5 dekads to accumulate infiltration automatically
+  for (let i = 0; i < 5; i += 1) {
+    st = advanceDekad(world, st, { skipAi: true, skipCorps: true });
+  }
+  const spy0 = getSpyInCity(st, foes[0].key);
+  assert.ok(spy0.infiltration >= requiredInfiltration(st, "open_gates", "cao"));
+
+  // Test all 3 espionage detonations
+  const wallBefore = st.cities[foes[0].key].wall;
+  st = executeSpyOp(world, st, foes[0].key, "open_gates");
+  assert.ok(st.cities[foes[0].key].wall < wallBefore * 0.5);
+  assert.equal(getSpyInCity(st, foes[0].key), null);
+
+  const troopsBefore = st.cities[foes[1].key].troops;
+  st = executeSpyOp(world, st, foes[1].key, "incite_mutiny");
+  assert.ok(st.cities[foes[1].key].troops < troopsBefore);
+
+  const foodBefore = st.cities[foes[2].key].foodReserve;
+  st = executeSpyOp(world, st, foes[2].key, "torch_granary");
+  assert.ok(st.cities[foes[2].key].foodReserve < foodBefore);
+
+  // Recall spy cleanly
+  const spare = Object.values(st.cities).find((c) => c.owner !== "cao");
+  st = plantSpy(world, st, spare.key);
+  st = recallSpy(world, st, spare.key);
+  assert.equal(getSpyInCity(st, spare.key), null);
+});
+
+test("7.0 扩充历史剧情链、AI 主动外交使节与名将水墨肖像资源完备", () => {
+  assert.ok(HISTORICAL_EVENTS_V3.length >= 16);
+  for (const ev of HISTORICAL_EVENTS_V3) {
+    assert.ok(ev.speakerName, `事件 ${ev.id} 须配置发言名将`);
+  }
+
+  // Verify every declared portrait file exists on disk and renders cleanly
+  const entries = Object.entries(HERO_PORTRAIT_FILES);
+  assert.equal(entries.length, 9);
+  for (const [heroName, file] of entries) {
+    assert.equal(existsSync(new URL(`../dist/assets/portraits/${file}`, import.meta.url)), true, `缺少水墨立绘: ${file}`);
+    const html = renderOfficerAvatarHtml(heroName, "cao", { size: "lg" });
+    assert.ok(html.includes(file));
+  }
+  assert.ok(renderOfficerAvatarHtml("荀彧", "cao", { size: "md" }).includes("v7-seal-inner"));
+  assert.ok(renderFactionCrestHtml("cao", "曹操", "sm").includes("曹"));
+
+  // Trigger AI proactive envoy & resolve choice cleanly
+  let st = createGameV2(world, 199, "cao");
+  st.turn = 9;
+  st.envoyCooldown = 0;
+  let envoy = null;
+  for (let t = 9; t < 40 && !envoy; t += 1) {
+    st.turn = t;
+    envoy = maybeTriggerAiEnvoy(world, st, []);
+  }
+  assert.ok(envoy && st.pendingEnvoy);
+  assert.ok(envoy.choices.length >= 2);
+  const afterEnvoy = resolveEnvoyChoice(world, st, 0);
+  assert.equal(afterEnvoy.pendingEnvoy, null);
+  assert.ok(afterEnvoy.events.some((e) => e.text.includes("使节定议")));
+});
+
+test("7.0 关键战役可视化战术会战闭环、全局开关与旧档无缝兼容", () => {
+  assert.equal(Object.keys(TACTICAL_COMMANDS_V7).length, 5);
+  let st = createGameV2(world, 199, "cao");
+  st = setTacticalMode(st, "auto");
+  assert.equal(st.tacticalMode, "auto");
+  st = setTacticalMode(st, "major");
+  assert.equal(st.tacticalMode, "major");
+  st = setWeatherFxEnabled(st, false);
+  assert.equal(st.weatherFxEnabled, false);
+
+  // Set up an active siege by Cao on an enemy city and launch Tactical Battle
+  const target = Object.values(st.cities).find((c) => c.owner !== "cao");
+  const caoOff = Object.values(st.officers).find((o) => o.faction === "cao" && !o.armyId);
+  const army = {
+    id: "tac-test-army",
+    faction: "cao",
+    officer: caoOff.key,
+    deputy: null,
+    from: "xu",
+    to: target.key,
+    targetCity: target.key,
+    route: ["xu", target.key],
+    step: 0,
+    progress: 1,
+    troops: 1800,
+    troopType: "cavalry",
+    eliteUnit: "hubao",
+    morale: 90,
+    grain: 14,
+    stance: "besiege",
+    siegeStance: "storm",
+    formation: "fengshi",
+    rage: 40,
+  };
+  caoOff.armyId = army.id;
+  st.armies.push(army);
+  st.sieges[target.key] = { city: target.key, attackerFaction: "cao", startedTurn: 1, attackerArmyIds: [army.id], fireRaidUsed: false };
+
+  st = launchTacticalBattleForCity(world, st, target.key);
+  assert.ok(st.pendingTacticalBattle && st.pendingTacticalBattle.kind === "siege");
+  assert.equal(st.pendingTacticalBattle.playerSide.eliteUnit, "hubao");
+
+  // Resolve with player victory -> target city captured cleanly & report recorded
+  const resolved = resolvePendingTacticalBattle(world, st, {
+    playerWon: true,
+    playerTroopsLeft: 1350,
+    enemyTroopsLeft: 0,
+    wallLeft: 0,
+    usedCommands: ["火攻破阵", "铁骑绕后"],
+  });
+  assert.equal(resolved.pendingTacticalBattle, null);
+  assert.equal(resolved.cities[target.key].owner, "cao");
+  assert.equal(resolved.sieges[target.key], undefined);
+  assert.ok(resolved.battleReports.some((r) => r.title.includes("亲临会战")));
+
+  // Legacy v6 save missing v7 fields upgrades seamlessly
+  const raw = JSON.parse(serializeStateV2(resolved));
+  delete raw.reforms;
+  delete raw.reformPoints;
+  delete raw.spies;
+  delete raw.pendingEnvoy;
+  delete raw.pendingTacticalBattle;
+  delete raw.tacticalMode;
+  delete raw.weatherFxEnabled;
+  const restored = deserializeStateV2(world, JSON.stringify(raw));
+  assert.deepEqual(restored.reforms, {});
+  assert.equal(restored.reformPoints[restored.player], 20);
+  assert.deepEqual(restored.spies, []);
+  assert.equal(restored.pendingEnvoy, null);
+  assert.equal(restored.pendingTacticalBattle, null);
+  assert.equal(restored.tacticalMode, "major");
+  assert.equal(restored.weatherFxEnabled, true);
 });

@@ -649,6 +649,7 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
     siegeStance,
     formation,
   });
+  army.eliteUnit = fromCity.eliteUnit || null;
   off.armyId = army.id;
   if (deputy) deputy.armyId = army.id;
   state.armies.push(army);

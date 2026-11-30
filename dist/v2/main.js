@@ -103,6 +103,9 @@ async function boot() {
     onQuickTarget(targetCityKey) {
       ui?.quickPrimeTarget?.(targetCityKey);
     },
+    onAssignCorpsTarget(corpsId, targetCityKey) {
+      ui?.assignCorpsTargetFromMap?.(corpsId, targetCityKey);
+    },
     onHover(info) {
       if (!tooltip) return;
       if (!info) {
@@ -181,15 +184,19 @@ async function boot() {
     if (!flowing || state.outcome !== "ongoing") return;
     flowTimer = setTimeout(() => {
       if (!flowing || state.outcome !== "ongoing") return;
-      if (document.querySelector("dialog[open]") || state.pendingEvent) {
+      if (document.querySelector("dialog[open]") || state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) {
         stopFlow();
         return;
       }
       const evs = stepOneDekad();
-      if (state.outcome !== "ongoing" || state.pendingEvent || state.pendingDuel) {
-        const reason = state.pendingEvent
-          ? `📜 时局重大抉择：「${state.pendingEvent.title}」`
-          : state.pendingDuel ? "⚔️ 阵前名将挑阵，请主公定夺！" : "";
+      if (state.outcome !== "ongoing" || state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) {
+        const reason = state.pendingTacticalBattle
+          ? `⚔️ 关键会战：「${state.pendingTacticalBattle.title}」`
+          : state.pendingEvent
+            ? `📜 时局重大抉择：「${state.pendingEvent.title}」`
+            : state.pendingEnvoy
+              ? `🤝 异邦使节觐见：「${state.pendingEnvoy.title}」`
+              : state.pendingDuel ? "⚔️ 阵前名将挑阵，请主公定夺！" : "";
         stopFlow(reason);
         return;
       }
@@ -221,7 +228,7 @@ async function boot() {
       stopFlow();
       return;
     }
-    if (state.outcome !== "ongoing" || document.querySelector("dialog[open]") || state.pendingEvent || state.pendingDuel) return;
+    if (state.outcome !== "ongoing" || document.querySelector("dialog[open]") || state.pendingEvent || state.pendingDuel || state.pendingEnvoy || state.pendingTacticalBattle) return;
     flowing = true;
     syncFlowUi();
     scheduleNextFlowTick(160);
@@ -229,9 +236,19 @@ async function boot() {
 
   function stepOneDekad() {
     if (state.outcome !== "ongoing") return [];
+    if (state.pendingTacticalBattle) {
+      stopFlow();
+      ui.renderTacticalDialog?.();
+      return [];
+    }
     if (state.pendingEvent) {
       stopFlow();
       ui.renderEventDialog?.();
+      return [];
+    }
+    if (state.pendingEnvoy) {
+      stopFlow();
+      ui.renderEnvoyDialog?.();
       return [];
     }
     if (state.pendingDuel) {
@@ -240,7 +257,7 @@ async function boot() {
       return [];
     }
     const prev = state;
-    const next = advanceDekad(world, state);
+    const next = advanceDekad(world, state, { allowTacticalPrompt: true });
     setState(next);
 
     const evs = next.lastTurnEvents || [];
@@ -263,9 +280,15 @@ async function boot() {
 
     ui.renderAll();
     mapApi.playTurnAnimation(prev, next, evs);
-    if (next.pendingEvent) {
+    if (next.pendingTacticalBattle) {
+      stopFlow();
+      ui.renderTacticalDialog?.();
+    } else if (next.pendingEvent) {
       stopFlow();
       ui.renderEventDialog?.();
+    } else if (next.pendingEnvoy) {
+      stopFlow();
+      ui.renderEnvoyDialog?.();
     } else if (next.pendingDuel) {
       stopFlow();
       ui.renderDuelDialog?.();
@@ -361,8 +384,12 @@ async function boot() {
   // Initial selection on player's capital / first city
   const firstPlayerCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;
   ui.selectCity(firstPlayerCity, { expandMobile: false, focusMap: false });
-  if (state.pendingEvent) {
+  if (state.pendingTacticalBattle) {
+    ui.renderTacticalDialog?.();
+  } else if (state.pendingEvent) {
     ui.renderEventDialog?.();
+  } else if (state.pendingEnvoy) {
+    ui.renderEnvoyDialog?.();
   } else if (state.pendingDuel) {
     ui.renderDuelDialog?.();
   }

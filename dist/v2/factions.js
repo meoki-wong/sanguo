@@ -387,7 +387,8 @@ export function evaluateVassalDemand(world, state, targetFaction) {
   const troopRatioScore = clamp((myTroops / Math.max(1, rvTroops) - 1) * 14, 0, 26);
   const smallBoost = rvCities.length <= 3 ? 22 : rvCities.length <= 5 ? 10 : 0;
   const docBonus = doc.id === "noble" ? 18 : doc.id === "shu" ? 12 : 0;
-  const pct = Math.round(clamp(16 + cityRatioScore + troopRatioScore + smallBoost + (court.dealBonus || 0) + docBonus, 5, 98));
+  const reformVassalBonus = state.reforms?.[player]?.includes("mandate_of_heaven") ? 15 : 0;
+  const pct = Math.round(clamp(16 + cityRatioScore + troopRatioScore + smallBoost + (court.dealBonus || 0) + docBonus + reformVassalBonus, 5, 98));
   return {
     ok: true,
     accepted: pct >= 55,

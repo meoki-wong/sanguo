@@ -65,6 +65,8 @@ export const HISTORICAL_EVENTS_V3 = [
     id: "coalition_dongzhuo",
     title: "诸侯讨董 · 虎牢会盟",
     icon: "🚩",
+    speakerName: "曹操",
+    speakerRole: "讨董盟军先锋",
     eraMin: 189,
     eraMax: 193,
     condition: (_w, s) => Boolean(s.factions?.dong && ownedCount(s, "dong") > 0),
@@ -99,9 +101,52 @@ export const HISTORICAL_EVENTS_V3 = [
     ],
   },
   {
+    id: "luoyang_burning",
+    title: "火焚洛阳 · 西凉之变",
+    icon: "🔥",
+    speakerName: "吕布",
+    speakerRole: "飞将前锋",
+    eraMin: 190,
+    eraMax: 195,
+    condition: (_w, s) => (s.triggeredEvents || []).includes("coalition_dongzhuo") && Boolean(s.cities.luoyang),
+    text: () => "关东诸侯各怀异志停滞不前，洛阳宫室烽烟骤起！是遣轻骑疾驰抢救图籍招抚流民，还是趁乱兼并邻郡扩充地盘？",
+    choices: [
+      {
+        label: "抢救洛阳流民与汉室典籍",
+        hint: "变法点 +14，全境治安 +8，全军将领忠义 +5",
+        apply: (_w, s) => {
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 14;
+          for (const c of Object.values(s.cities)) {
+            if (c.owner === s.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 8, 0, 100);
+          }
+          for (const o of Object.values(s.officers)) {
+            if (o.faction === s.player) o.loyalty = clamp(o.loyalty + 5, 0, 100);
+          }
+          return "迎抚洛阳旧臣与流民，获变法点 +14、全境治安与群臣忠义齐升！";
+        },
+      },
+      {
+        label: "截获西凉辎重充实军备",
+        hint: "国库 +60 钱，首都换装并增补骑兵 +500",
+        apply: (_w, s) => {
+          s.factions[s.player].treasury += 60;
+          const pc = topPlayerCity(s);
+          if (pc) {
+            pc.troopType = "cavalry";
+            pc.troops += 500;
+          }
+          return "奇袭夺获西凉战马辎重，进账 60 钱并扩充铁骑 500 人！";
+        },
+      },
+    ],
+  },
+  {
     id: "emperor_welcome",
     title: "汉室东归 · 奉迎天子",
     icon: "👑",
+    speakerName: "曹操",
+    speakerRole: "司空幕府",
     eraMin: 194,
     eraMax: 215,
     condition: (_w, s) => Boolean(s.emperorCity && s.cities[s.emperorCity]?.owner !== s.player),
@@ -135,6 +180,8 @@ export const HISTORICAL_EVENTS_V3 = [
     id: "guandu_wuchao",
     title: "官渡决战 · 乌巢劫粮",
     icon: "🔥",
+    speakerName: "曹操",
+    speakerRole: "官渡中军",
     eraMin: 198,
     eraMax: 204,
     condition: (_w, s) => Boolean(s.factions?.cao && s.factions?.yuan && ownedCount(s, "yuan") > 0 && ownedCount(s, "cao") > 0),
@@ -175,9 +222,50 @@ export const HISTORICAL_EVENTS_V3 = [
     ],
   },
   {
+    id: "hebei_aftermath",
+    title: "平定河北 · 袁氏余波",
+    icon: "⚔️",
+    speakerName: "曹操",
+    speakerRole: "冀州行营",
+    eraMin: 200,
+    eraMax: 208,
+    condition: (_w, s) => (s.triggeredEvents || []).includes("guandu_wuchao") && ownedCount(s, s.player) >= 6,
+    text: () => "官渡余震未消，河北士族与边郡乌桓蠢蠢欲动。郭嘉进言：「宜一鼓作气轻骑北定幽冀，还是先颁免赋安抚河北世家？」",
+    choices: [
+      {
+        label: "安抚河北世家 · 减免田租",
+        hint: "变法点 +16，国库 +55 钱，全境治安 +10",
+        apply: (_w, s) => {
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 16;
+          s.factions[s.player].treasury += 55;
+          for (const c of Object.values(s.cities)) {
+            if (c.owner === s.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 10, 0, 100);
+          }
+          return "免租安民得河北望族归心，变法点 +16、银饷充盈！";
+        },
+      },
+      {
+        label: "轻骑突袭白狼山 · 威震塞北",
+        hint: "国运点 +22，前线主力增兵 +650、在野军团士气全满",
+        apply: (_w, s) => {
+          s.doctrinePoints = clamp((s.doctrinePoints || 0) + 22, 0, 100);
+          const pc = topPlayerCity(s);
+          if (pc) pc.troops += 650;
+          for (const a of s.armies || []) {
+            if (a.faction === s.player) a.morale = 100;
+          }
+          return "铁骑千里奔袭大破边患，国运大涨 +22，三军士气鼎沸！";
+        },
+      },
+    ],
+  },
+  {
     id: "three_visits",
     title: "三顾茅庐 · 隆中定策",
     icon: "📜",
+    speakerName: "诸葛亮",
+    speakerRole: "卧龙先生",
     eraMin: 204,
     eraMax: 212,
     condition: (_w, s) => Boolean(s.cities.xiangyang && s.cities.jiangling && (s.cities.xiangyang.owner === s.player || s.cities.xinye?.owner === s.player || s.player === "liu")),
@@ -185,18 +273,20 @@ export const HISTORICAL_EVENTS_V3 = [
     choices: [
       {
         label: "虔诚折节延揽俊才 (-25钱)",
-        hint: "全军武将忠义 +6，我方获得军粮 +65 与月度治政威望加成",
+        hint: "全军武将忠义 +6，我方获得军粮 +65、变法点 +15 与治政威望加成",
         apply: (_w, s) => {
           if (s.factions[s.player].treasury >= 25) s.factions[s.player].treasury -= 25;
           s.factions[s.player].grain += 65;
           s.factions[s.player].morale = clamp(s.factions[s.player].morale + 8, 20, 100);
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 15;
           for (const o of Object.values(s.officers)) {
             if (o.faction === s.player) {
               o.loyalty = clamp(o.loyalty + 6, 0, 100);
               o.merit += 15;
             }
           }
-          return "名士归心献策三分天下大略，全军士气与将领忠义齐升！";
+          return "名士归心献策三分天下大略，全军士气与将领忠义齐升，获变法点 +15！";
         },
       },
       {
@@ -211,9 +301,48 @@ export const HISTORICAL_EVENTS_V3 = [
     ],
   },
   {
+    id: "changban_bridge",
+    title: "当阳长坂 · 单骑救主",
+    icon: "🐎",
+    speakerName: "赵云",
+    speakerRole: "常山勇将",
+    eraMin: 207,
+    eraMax: 213,
+    condition: (_w, s) => (s.turn || 0) >= 6 && Boolean(s.cities.xiangyang && s.cities.jiangling),
+    text: () => "当阳道上铁骑如潮，数十万百姓随军南渡危在旦夕！赵子龙七进七出杀透重围，张翼德横矛怒吼当阳桥，此际当如何应变？",
+    choices: [
+      {
+        label: "携民共渡 · 仁义感天",
+        hint: "国运点 +20，全境民心士气 +12，全军将领忠义 +6",
+        apply: (_w, s) => {
+          s.doctrinePoints = clamp((s.doctrinePoints || 0) + 20, 0, 100);
+          s.factions[s.player].morale = clamp(s.factions[s.player].morale + 12, 20, 100);
+          for (const o of Object.values(s.officers)) {
+            if (o.faction === s.player) o.loyalty = clamp(o.loyalty + 6, 0, 100);
+          }
+          return "宁死不弃苍生！义声震动荆楚，国运 +20、三军死志愈坚！";
+        },
+      },
+      {
+        label: "断桥阻敌 · 轻骑突围",
+        hint: "首都立即整编精骑 +600、在野军团战意 +50",
+        apply: (_w, s) => {
+          const pc = topPlayerCity(s);
+          if (pc) pc.troops += 600;
+          for (const a of s.armies || []) {
+            if (a.faction === s.player) a.rage = clamp((a.rage || 0) + 50, 0, 100);
+          }
+          return "据水断桥慑退追兵，突围重整精锐 +600！";
+        },
+      },
+    ],
+  },
+  {
     id: "red_cliffs_fire",
     title: "赤壁之战 · 借东风起",
     icon: "⛵",
+    speakerName: "周瑜",
+    speakerRole: "江东大都督",
     eraMin: 207,
     eraMax: 214,
     condition: (_w, s) => Boolean(s.cities.chaisang && s.cities.jiangxia),
@@ -221,7 +350,7 @@ export const HISTORICAL_EVENTS_V3 = [
     choices: [
       {
         label: "东南顺风 · 火船焚江",
-        hint: "天时转为「秋高顺风(火+20%)」，若江渡有敌军立即折损兵马 25%",
+        hint: "天时转为「秋高顺风(火+24%)」，若江渡有敌军立即折损兵马 25%",
         apply: (w, s) => {
           s.weather = { key: "wind", name: "秋高顺风", icon: "💨", marchMult: 1.05, archerMult: 1.05, fireMult: 1.24, riverMult: 1.15, landRiverMult: 0.9, grainMult: 0.96, summary: "东南顺风怒号，火攻水师战力激增。" };
           let burnt = 0;
@@ -254,9 +383,245 @@ export const HISTORICAL_EVENTS_V3 = [
     ],
   },
   {
+    id: "jingzhou_dispute",
+    title: "荆州风波 · 孙刘合离",
+    icon: "📜",
+    speakerName: "孙权",
+    speakerRole: "江东之主",
+    eraMin: 209,
+    eraMax: 218,
+    condition: (_w, s) => (s.triggeredEvents || []).includes("red_cliffs_fire") && Boolean(s.cities.jiangling),
+    text: () => "赤壁战后天下三分初现，荆襄四郡归属却令江东与汉室暗生龃龉。鲁肃力主湘水划界共抗强敌，吕蒙则暗筹白衣渡江奇策。",
+    choices: [
+      {
+        label: "湘水划界 · 稳固盟好",
+        hint: "国库 +45 钱、军粮 +60 石，全境治安 +6",
+        apply: (_w, s) => {
+          s.factions[s.player].treasury += 45;
+          s.factions[s.player].grain += 60;
+          for (const c of Object.values(s.cities)) {
+            if (c.owner === s.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 6, 0, 100);
+          }
+          return "暂以大局为重稳固荆江边界，赢得充裕钱粮备战中原！";
+        },
+      },
+      {
+        label: "密遣暗桩 · 谋取要冲",
+        hint: "变法点 +18，国运点 +15，前线重镇增兵 +450",
+        apply: (_w, s) => {
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 18;
+          s.doctrinePoints = clamp((s.doctrinePoints || 0) + 15, 0, 100);
+          const pc = topPlayerCity(s);
+          if (pc) pc.troops += 450;
+          return "暗度陈仓蓄谋江汉，获变法点 +18、兵力增厚 +450！";
+        },
+      },
+    ],
+  },
+  {
+    id: "hanzhong_dingjun",
+    title: "定军山斩将 · 汉中称王",
+    icon: "⚔️",
+    speakerName: "刘备",
+    speakerRole: "汉中王",
+    eraMin: 216,
+    eraMax: 222,
+    condition: (_w, s) => Boolean(s.cities.hanzhong),
+    text: () => "汉中乃益州咽喉、关中门户！定军山老将黄忠居高临下破敌中军，秦川震动。此刻当顺势进位称王以振军心，还是屯田汉中积蓄北伐粮草？",
+    choices: [
+      {
+        label: "进位称王 · 传檄天下",
+        hint: "国运点 +25，全军士气 +12，全将忠义 +7",
+        apply: (_w, s) => {
+          s.doctrinePoints = clamp((s.doctrinePoints || 0) + 25, 0, 100);
+          s.factions[s.player].morale = clamp(s.factions[s.player].morale + 12, 20, 100);
+          for (const o of Object.values(s.officers)) {
+            if (o.faction === s.player) o.loyalty = clamp(o.loyalty + 7, 0, 100);
+          }
+          return "设坛进位威振海内！国运大增 +25、三军归心！";
+        },
+      },
+      {
+        label: "汉中广屯军粮修栈道",
+        hint: "军粮 +120 石、国库 +50 钱，变法点 +12",
+        apply: (_w, s) => {
+          s.factions[s.player].grain += 120;
+          s.factions[s.player].treasury += 50;
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 12;
+          return "蜀道栈道焕然一新，大军获粮 +120 石、银 +50 钱！";
+        },
+      },
+    ],
+  },
+  {
+    id: "xiangfan_flood",
+    title: "襄樊决战 · 水淹七军",
+    icon: "🌊",
+    speakerName: "关羽",
+    speakerRole: "前将军",
+    eraMin: 218,
+    eraMax: 224,
+    condition: (_w, s) => Boolean(s.cities.xiangyang),
+    text: () => "秋霖连绵汉水暴涨！关云长屯兵襄樊，乘暴雨决堤水淹敌军七营，威震华夏，许都几欲迁徙！主公如何乘势运筹？",
+    choices: [
+      {
+        label: "乘汉水暴涨 · 全线压境",
+        hint: "天时转为「江河暴涨」，所有敌方在野军团折兵 20%、士气 -16",
+        apply: (_w, s) => {
+          s.weather = { key: "flood", name: "江河暴涨", icon: "🌊", marchMult: 0.9, archerMult: 0.92, fireMult: 0.85, riverMult: 1.25, landRiverMult: 0.82, grainMult: 1.05, summary: "汉水泛滥水师纵横，陆军强渡受挫。" };
+          let hit = 0;
+          for (const a of s.armies || []) {
+            if (isHostileV2(s, s.player, a.faction) && a.troops > 200) {
+              const dmg = Math.round(a.troops * 0.2);
+              a.troops -= dmg;
+              a.morale = clamp(a.morale - 16, 10, 100);
+              hit += dmg;
+            }
+          }
+          return hit > 0
+            ? `汉水滔天水淹敌营！共冲溃在野敌军 ${hit.toLocaleString()} 人，威震华夏！`
+            : "汉水暴涨水师大盛，敌军北线闻风胆寒！";
+        },
+      },
+      {
+        label: "慎防后翼 · 严备白衣渡江",
+        hint: "全境城防 +90，首都增兵 +550、国库 +40 钱",
+        apply: (_w, s) => {
+          s.factions[s.player].treasury += 40;
+          const pc = topPlayerCity(s);
+          if (pc) pc.troops += 550;
+          for (const c of Object.values(s.cities)) {
+            if (c.owner === s.player) c.wall = Math.min(c.wallMax + 60, c.wall + 90);
+          }
+          return "严密沿江烽火哨卡，江防固若铁桶且兵备充足！";
+        },
+      },
+    ],
+  },
+  {
+    id: "yiling_campaign",
+    title: "夷陵烽火 · 火烧连营",
+    icon: "🔥",
+    speakerName: "张飞",
+    speakerRole: "车骑将军",
+    eraMin: 221,
+    eraMax: 226,
+    condition: (_w, s) => (s.turn || 0) >= 6 && Boolean(s.cities.jiangling && s.cities.yongAn),
+    text: () => "三峡七百里连营林木密布，盛夏燥热难耐！若孤军深入恐遭火攻反噬，若持重以逸待劳则可一战破敌。",
+    choices: [
+      {
+        label: "火攻破连营 · 奇袭建功",
+        hint: "我方全在野军团战意 +55，强敌军粮 -80 石",
+        apply: (_w, s) => {
+          const fk = firstHostileFaction(s);
+          if (fk && s.factions[fk]) s.factions[fk].grain = Math.max(0, s.factions[fk].grain - 80);
+          for (const a of s.armies || []) {
+            if (a.faction === s.player) a.rage = clamp((a.rage || 0) + 55, 0, 100);
+          }
+          return "巧用天时烈火破敌辎重，我军全军战意激增！";
+        },
+      },
+      {
+        label: "白帝托孤 · 休养生息",
+        hint: "军粮 +90 石、国库 +60 钱、变法点 +18",
+        apply: (_w, s) => {
+          s.factions[s.player].grain += 90;
+          s.factions[s.player].treasury += 60;
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 18;
+          return "止戈息民重构内政，国力与变法积蓄迅速回升！";
+        },
+      },
+    ],
+  },
+  {
+    id: "nanman_pacify",
+    title: "南中平定 · 七擒孟获",
+    icon: "🛡️",
+    speakerName: "诸葛亮",
+    speakerRole: "武乡侯",
+    eraMin: 224,
+    eraMax: 235,
+    condition: (_w, s) => (s.turn || 0) >= 6,
+    text: () => "南中蛮夷反复叛乱，攻城为下、攻心为上！若以德怀柔七擒七纵，可保后方数十年无忧并得南中精锐藤甲劲弩。",
+    choices: [
+      {
+        label: "攻心为上 · 怀柔定南中",
+        hint: "全境治安 +12，国库 +65 钱，变法点 +15",
+        apply: (_w, s) => {
+          s.factions[s.player].treasury += 65;
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 15;
+          for (const c of Object.values(s.cities)) {
+            if (c.owner === s.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 12, 0, 100);
+          }
+          return "南中豪酋心悦诚服献贡金银战象，后方永固！";
+        },
+      },
+      {
+        label: "编练无当飞军充实前线",
+        hint: "首都立即添兵 +700（劲弩），全军士气 +8",
+        apply: (_w, s) => {
+          const pc = topPlayerCity(s);
+          if (pc) {
+            pc.troopType = "archer";
+            pc.troops += 700;
+          }
+          s.factions[s.player].morale = clamp(s.factions[s.player].morale + 8, 20, 100);
+          return "收编南中精锐劲弩 700 人直赴北伐前营！";
+        },
+      },
+    ],
+  },
+  {
+    id: "northern_expedition",
+    title: "出师北伐 · 六出祁山",
+    icon: "🚩",
+    speakerName: "诸葛亮",
+    speakerRole: "汉丞相",
+    eraMin: 227,
+    eraMax: 264,
+    condition: (_w, s) => (s.turn || 0) >= 6,
+    text: () => "「今南方已定，兵甲已足，当奖率三军，北定中原！」木牛流马运粮就绪，是全军大举压上决战关陇，还是以屯田持久战消耗强敌？",
+    choices: [
+      {
+        label: "木牛流马 · 奖率三军大举进击",
+        hint: "军粮 +110 石，所有在野军团粮满且士气 +15，国运点 +20",
+        apply: (_w, s) => {
+          s.factions[s.player].grain += 110;
+          s.doctrinePoints = clamp((s.doctrinePoints || 0) + 20, 0, 100);
+          for (const a of s.armies || []) {
+            if (a.faction === s.player) {
+              a.grain = 20;
+              a.supplyCut = false;
+              a.morale = clamp(a.morale + 15, 30, 100);
+            }
+          }
+          return "木牛流马源源运粮！三军士气如虹誓复中原！";
+        },
+      },
+      {
+        label: "渭滨屯田 · 厉兵持久",
+        hint: "国库 +70 钱、变法点 +20、首都增兵 +550",
+        apply: (_w, s) => {
+          s.factions[s.player].treasury += 70;
+          s.reformPoints = s.reformPoints || {};
+          s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 20;
+          const pc = topPlayerCity(s);
+          if (pc) pc.troops += 550;
+          return "分兵屯田自给自足，国力根基稳如泰山！";
+        },
+      },
+    ],
+  },
+  {
     id: "imperial_seal_rumor",
     title: "和氏传国玉玺 · 威震九州",
     icon: "💎",
+    speakerName: "孙权",
+    speakerRole: "九州秘报",
     eraMin: 189,
     eraMax: 280,
     condition: (_w, s) => s.sealFaction !== s.player && ownedCount(s, s.player) >= 8,
@@ -291,6 +656,8 @@ export const HISTORICAL_EVENTS_V3 = [
     id: "drought_locusts",
     title: "关中蝗旱 · 开仓赈灾",
     icon: "🌾",
+    speakerName: "诸葛亮",
+    speakerRole: "大司农急奏",
     eraMin: 189,
     eraMax: 280,
     repeatableCooldown: 45,
@@ -327,6 +694,8 @@ export const HISTORICAL_EVENTS_V3 = [
     id: "merchant_convoy",
     title: "豪商献饷 · 军械特购",
     icon: "💰",
+    speakerName: "周瑜",
+    speakerRole: "商贸府急报",
     eraMin: 189,
     eraMax: 280,
     repeatableCooldown: 36,
@@ -362,6 +731,8 @@ export const HISTORICAL_EVENTS_V3 = [
     id: "border_truce_envoy",
     title: "邻邦秘使 · 纵横合议",
     icon: "📜",
+    speakerName: "刘备",
+    speakerRole: "边疆秘使",
     eraMin: 189,
     eraMax: 280,
     repeatableCooldown: 42,
@@ -429,6 +800,8 @@ export function maybeTriggerEvent(world, state, events = []) {
       id: def.id,
       title: def.title,
       icon: def.icon,
+      speakerName: def.speakerName || null,
+      speakerRole: def.speakerRole || null,
       turn: state.turn,
       text: bodyText,
       choices: def.choices.map((c) => ({ label: c.label, hint: c.hint })),

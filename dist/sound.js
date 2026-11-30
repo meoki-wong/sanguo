@@ -171,6 +171,24 @@ export function createSoundController() {
         // Deep bronze horn warning
         tone(audio, { freq: 164.81, endFreq: 146.83, type: "sawtooth", start: 0, duration: 0.45, peak: 0.06 });
         tone(audio, { freq: 220, endFreq: 196, type: "triangle", start: 0.12, duration: 0.42, peak: 0.065 });
+      } else if (name === "horn") {
+        // Grand war horn + drum roll for tactical battle / corps order
+        tone(audio, { freq: 146.83, endFreq: 220.0, type: "sawtooth", start: 0, duration: 0.38, peak: 0.065 });
+        tone(audio, { freq: 220.0, endFreq: 293.66, type: "triangle", start: 0.18, duration: 0.34, peak: 0.07 });
+        tone(audio, { freq: 96, endFreq: 48, type: "sine", start: 0.04, duration: 0.22, peak: 0.12 });
+      } else if (name === "spy") {
+        // Clandestine low chime + whisper sweep
+        tone(audio, { freq: 392.0, endFreq: 311.13, type: "sine", start: 0, duration: 0.18, peak: 0.045 });
+        tone(audio, { freq: 622.25, endFreq: 466.16, type: "triangle", start: 0.09, duration: 0.22, peak: 0.04 });
+      } else if (name === "seal") {
+        // Jade imperial seal stamp thud + harmonic ping
+        tone(audio, { freq: 118, endFreq: 54, type: "sine", start: 0, duration: 0.12, peak: 0.12 });
+        tone(audio, { freq: 659.25, endFreq: 880, type: "triangle", start: 0.04, duration: 0.2, peak: 0.055 });
+      } else if (name === "clash") {
+        // Layered blade clash & battlefield thunder
+        tone(audio, { freq: 1280, endFreq: 540, type: "sawtooth", start: 0, duration: 0.1, peak: 0.07 });
+        tone(audio, { freq: 1720, endFreq: 860, type: "triangle", start: 0.05, duration: 0.14, peak: 0.065 });
+        tone(audio, { freq: 110, endFreq: 52, type: "sine", start: 0, duration: 0.2, peak: 0.12 });
       }
     } catch {
       // Never allow audio failure to affect gameplay.

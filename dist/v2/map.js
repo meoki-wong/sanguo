@@ -5,7 +5,7 @@ import {
   TERRAIN_LABELS, TROOP_TYPES, edgeDisplayName, edgeKey, factionColor, roadTerrain,
 } from "./constants.js";
 import {
-  armyEtaDekads, armyWorldPosition, checkSupplyLine, computeThreats, eraByYearV2,
+  ELITE_UNITS_V7, armyEtaDekads, armyWorldPosition, checkSupplyLine, computeThreats, eraByYearV2,
 } from "./engine.js";
 
 function clamp(v, lo, hi) {
@@ -27,6 +27,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     onDragDispatch,
     onPreviewDispatch,
     onQuickTarget,
+    onAssignCorpsTarget,
     onHover,
   } = callbacks;
 
@@ -91,6 +92,17 @@ export function createMapV2(world, stage, callbacks = {}) {
   let selectedArmyId = null;
   let selectedEdgeKey = null;
   let overlayMode = "standard";
+  let corpsOrderMode = null;
+
+  // Lightweight ambient weather & siege fire particles (v7.0)
+  const ambientParticles = Array.from({ length: 42 }, (_, idx) => ({
+    x: ((idx * 173) % 1000) / 1000,
+    y: ((idx * 317) % 1000) / 1000,
+    size: 1.2 + (idx % 4) * 0.7,
+    speed: 0.018 + (idx % 5) * 0.009,
+    phase: idx * 0.85,
+  }));
+  let lastAmbientTs = performance.now();
 
   // Cached layout & fit (zero getBoundingClientRect inside rAF/draw)
   let cachedRect = null;
@@ -124,7 +136,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     btn.className = "v2-city-pin";
     btn.dataset.city = c.key;
     btn.setAttribute("aria-label", c.name);
-    btn.innerHTML = `<span class="v2-city-badge"><i class="v2-city-dot"></i><em class="v2-city-crown" hidden title="汉帝驻跸">👑</em><em class="v2-city-hero" hidden title="在野名士">📜</em><em class="v2-city-siege" hidden>围</em></span><span class="v2-city-label"><b>${c.name}</b><small class="v2-city-meta"></small></span><span class="v2-city-wall" hidden><i></i></span>`;
+    btn.innerHTML = `<span class="v2-city-badge"><i class="v2-city-dot"></i><em class="v2-city-crown" hidden title="汉帝驻跸">👑</em><em class="v2-city-hero" hidden title="在野名士">📜</em><em class="v2-city-spy" hidden title="潜伏暗桩">🕵️</em><em class="v2-city-siege" hidden>围</em></span><span class="v2-city-label"><b>${c.name}</b><small class="v2-city-meta"></small></span><span class="v2-city-wall" hidden><i></i></span>`;
 
     btn.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0 || !state) return;
@@ -163,6 +175,10 @@ export function createMapV2(world, stage, callbacks = {}) {
         return;
       }
       onHover?.(null);
+      if (corpsOrderMode) {
+        onAssignCorpsTarget?.(corpsOrderMode, c.key);
+        return;
+      }
       onSelectCity?.(c.key);
     });
 
@@ -172,6 +188,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       dot: btn.querySelector(".v2-city-dot"),
       crownTag: btn.querySelector(".v2-city-crown"),
       heroTag: btn.querySelector(".v2-city-hero"),
+      spyTag: btn.querySelector(".v2-city-spy"),
       siegeTag: btn.querySelector(".v2-city-siege"),
       meta: btn.querySelector(".v2-city-meta"),
       wallWrap: btn.querySelector(".v2-city-wall"),
@@ -526,16 +543,18 @@ export function createMapV2(world, stage, callbacks = {}) {
 
       const off = army.officer ? state.officers[army.officer] : null;
       const spec = TROOP_TYPES[army.troopType] || TROOP_TYPES.infantry;
+      const elite = army.eliteUnit ? ELITE_UNITS_V7[army.eliteUnit] : null;
       const surname = off?.name ? [...off.name][0] : (army.escortName ? "辎" : "军");
-      pin.icon.textContent = spec.icon;
+      pin.icon.textContent = elite ? elite.icon : spec.icon;
       const troopsK = army.troops >= 1000 ? `${(army.troops / 1000).toFixed(1)}k` : String(army.troops);
       const waitMark = (army.delayDekads || 0) > 0 ? "⏳" : "";
       pin.text.textContent = `${waitMark}${surname} ${troopsK}`;
       pin.supply.hidden = !army.supplyCut;
       pin.btn.style.setProperty("--force", factionColor(army.faction));
       pin.btn.dataset.stance = army.stance;
+      pin.btn.dataset.elite = String(Boolean(elite));
       pin.btn.dataset.selected = String(selectedArmyId === army.id);
-      pin.btn.setAttribute("aria-label", `${off?.name || army.escortName || "军团"} ${spec.name} ${army.troops}人`);
+      pin.btn.setAttribute("aria-label", `${off?.name || army.escortName || "军团"} ${elite ? elite.name : spec.name} ${army.troops}人`);
 
       const [wx, wy] = interpolatedArmyPos(army);
       const [vx, vy] = toView([wx, wy]);
@@ -693,6 +712,10 @@ export function createMapV2(world, stage, callbacks = {}) {
       if (pin.heroTag) {
         const hasHero = (state.wanderingOfficers || []).some((w) => w.city === c.key);
         pin.heroTag.hidden = !hasHero;
+      }
+      if (pin.spyTag) {
+        const hasSpy = (state.spies || []).some((s) => s.cityKey === c.key);
+        pin.spyTag.hidden = !hasSpy;
       }
 
       if (besieged) {
@@ -978,7 +1001,76 @@ export function createMapV2(world, stage, callbacks = {}) {
       ctx.restore();
     }
 
+    // Besieged city glowing embers & smoke plumes (v7.0)
+    if (state.weatherFxEnabled !== false && state.sieges) {
+      const tSec = now * 0.001;
+      for (const ck of Object.keys(state.sieges)) {
+        const cp = cityPositions.get(ck);
+        if (!cp) continue;
+        for (let k = 0; k < 4; k += 1) {
+          const cyc = (tSec * 0.7 + k * 0.25) % 1;
+          const ex = cp[0] + Math.sin(tSec * 3.1 + k * 2.1) * (4 / z);
+          const ey = cp[1] - (3 + cyc * 14) / z;
+          ctx.save();
+          ctx.globalAlpha = (1 - cyc) * 0.85;
+          ctx.fillStyle = k % 2 === 0 ? "#ff7a3c" : "#ffd266";
+          ctx.beginPath();
+          ctx.arc(ex, ey, (1.6 - cyc * 0.8) / z, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
     ctx.restore();
+
+    // Screen-space subtle seasonal weather particles (snow / rain / wind gusts) (v7.0)
+    if (state.weatherFxEnabled !== false && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const wKey = state.weather?.key || seasonKey;
+      const dtSec = Math.min(0.06, Math.max(0.008, (now - lastAmbientTs) / 1000));
+      lastAmbientTs = now;
+      const isSnow = wKey === "snow" || seasonKey === "winter";
+      const isRain = wKey === "rain" || wKey === "flood";
+      const isWind = wKey === "wind" || seasonKey === "autumn";
+      ctx.save();
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      for (const pt of ambientParticles) {
+        if (isSnow) {
+          pt.y = (pt.y + pt.speed * dtSec * 1.45) % 1;
+          pt.x = (pt.x + Math.sin(now * 0.0008 + pt.phase) * 0.015 * dtSec + 1) % 1;
+          ctx.fillStyle = "rgba(248, 250, 255, 0.56)";
+          ctx.beginPath();
+          ctx.arc(pt.x * rect.width, pt.y * rect.height, pt.size, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (isRain) {
+          pt.y = (pt.y + pt.speed * dtSec * 6.5) % 1;
+          pt.x = (pt.x - pt.speed * dtSec * 1.6 + 1) % 1;
+          const rx = pt.x * rect.width;
+          const ry = pt.y * rect.height;
+          ctx.strokeStyle = "rgba(182, 214, 232, 0.34)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - 3.5, ry + 11);
+          ctx.stroke();
+        } else if (isWind) {
+          pt.x = (pt.x + pt.speed * dtSec * 2.8) % 1;
+          pt.y = (pt.y + Math.sin(now * 0.0012 + pt.phase) * 0.025 * dtSec + 1) % 1;
+          ctx.fillStyle = "rgba(232, 186, 98, 0.38)";
+          ctx.beginPath();
+          ctx.ellipse(pt.x * rect.width, pt.y * rect.height, pt.size * 1.6, pt.size * 0.7, 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          pt.y = (pt.y + pt.speed * dtSec * 0.7) % 1;
+          pt.x = (pt.x + Math.cos(now * 0.0006 + pt.phase) * 0.012 * dtSec + 1) % 1;
+          ctx.fillStyle = "rgba(245, 235, 200, 0.28)";
+          ctx.beginPath();
+          ctx.arc(pt.x * rect.width, pt.y * rect.height, pt.size * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
 
     if (staticPinsDirty) {
       syncCityPins(rect, fit);
@@ -1000,9 +1092,17 @@ export function createMapV2(world, stage, callbacks = {}) {
     });
   }
 
+  function hasAmbientWork() {
+    if (!state || state.weatherFxEnabled === false) return false;
+    if (typeof document !== "undefined" && document.hidden) return false;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+    return true;
+  }
+
   function ensureAnimLoop() {
     if (pulseFrame) return;
-    const loop = () => {
+    let lastDrawTs = 0;
+    const loop = (ts) => {
       if (!state) {
         pulseFrame = 0;
         perfStats.idleRafActive = false;
@@ -1011,17 +1111,21 @@ export function createMapV2(world, stage, callbacks = {}) {
       if (armyAnim && performance.now() - armyAnim.start >= armyAnim.duration) {
         armyAnim = null;
       }
-      const active = Boolean(armyAnim) || fxList.length > 0;
-      perfStats.idleRafActive = active;
-      draw();
-      if (active) {
+      const fastActive = Boolean(armyAnim) || fxList.length > 0;
+      const ambActive = hasAmbientWork();
+      perfStats.idleRafActive = fastActive || ambActive;
+      if (fastActive || ts - lastDrawTs >= 45) {
+        lastDrawTs = ts;
+        draw();
+      }
+      if (fastActive || ambActive) {
         pulseFrame = requestAnimationFrame(loop);
       } else {
         pulseFrame = 0;
         perfStats.idleRafActive = false;
       }
     };
-    const hasWork = Boolean(armyAnim) || fxList.length > 0;
+    const hasWork = Boolean(armyAnim) || fxList.length > 0 || hasAmbientWork();
     if (!hasWork) {
       perfStats.idleRafActive = false;
       return;
@@ -1231,6 +1335,10 @@ export function createMapV2(world, stage, callbacks = {}) {
       overlayMode = mode;
       staticPinsDirty = true;
       scheduleDraw(true);
+    },
+    setCorpsOrderMode(corpsId) {
+      corpsOrderMode = corpsId || null;
+      stage.dataset.corpsOrder = String(Boolean(corpsOrderMode));
     },
     destroy() {
       cancelCameraAnim();
