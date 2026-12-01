@@ -7,36 +7,39 @@ import {
   edgeKey, formatCalendar, imperialRankForCities, roadTerrain, troopCounterEffect,
 } from "../dist/v2/constants.js";
 import {
-  AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
+  AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, COMBAT_WIDTH_V8, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
   EMPEROR_EDICTS_V3, FACTION_DOCTRINES_V6, GOVERNOR_DIRECTIVES, HERO_PORTRAIT_FILES,
   HISTORICAL_EVENTS_V3, OFFICER_ARCHETYPES_V6, OPENING_DEV_DEKADS, PRESTIGE_RANKS_V4,
-  REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7, TACTICAL_COMMANDS_V7, TAX_LEVELS_V4,
+  RECRUIT_MODES_V8, REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7, TACTICAL_COMMANDS_V7,
+  TACTICAL_STANCES_V8, TAX_LEVELS_V4, TRAINING_TIERS_V8,
   TREASURES_V6, WANDERING_HEROES_V3, activateFactionDoctrine, activeTreaty, adoptReform,
   advanceDekad, aiPersonalityFor, annexVassal, appointCourtOffice, appointRegionalGovernor,
   approveAllCabinet, approveCabinetProposal, assignCityEliteUnit, assignCityToCorps,
-  availableEliteUnits, availableOfficersInCity, batchSetCityPolicy, bribeDefection,
-  buildCabinetBriefings, buildFort, buildTacticalBattleSpec, buildingBuildDekads,
-  buildingUpgradeCost, canBuildFort, castStratagem, checkOutcome, checkSupplyLine, cityTierInfo,
-  claimMissionReward, clearSupplyLink, computeCourtBonuses, computeFactionPrestige,
-  computeOfficerSatisfaction, computeReformBonuses, computeRegionalGovernorBonus, computeThreats,
-  createCorps, createGameV2, demandVassalage, demolishFort, deserializeStateV2, disbandCorps,
-  dismissCabinetProposal, dismissPendingNotice, dispatchArmy, dispatchEmergencyReinforce, enactDecree,
-  estimateFactionEconomy, evaluateCampaignMissions, evaluateDeal, evaluateVassalDemand,
-  executeDiplomacy, executeSpyOp, factionDoctrineFor, findRoadPath, getCorpsForCity,
-  getOfficersInCorps, getPlayerRegions, getPlayerVassals, getSpyInCity, grantTreasure, hasDecree,
-  hasReform, initTreasuresV6, isHostileV2, isVassalRelation, issueImperialEdict,
-  launchCoordinatedAttack, launchTacticalBattleForCity, layCityTrap, maxSpySlots,
-  maybeTriggerAiEnvoy, maybeTriggerDuel, officerBattleArt, officerTreasureBonus,
-  planCoordinatedAttack, plantSpy, prestigeRankForFaction, previewCityRecruit,
-  previewSmartDispatch, proposeDeal, rankProgressForFaction, recallOfficerFromCorps, recallSpy,
-  recruitCityTroops, recruitWanderingOfficer, redirectArmy, refreshCabinetInbox, releaseVassal,
-  renderDiploMatrixHtml, renderFactionCrestHtml, renderHallOfFameHtml, renderOfficerAvatarHtml,
-  renderPowerChartSvg, renderReplayMapSvg, repairFort, requiredInfiltration, resolveCaptive,
-  resolveDuelChoice, resolveEnvoyChoice, resolveEventChoice, resolvePendingTacticalBattle,
-  revokeTreasure, rewardOfficer, sendOfficerToCorps, serializeStateV2, setAutoGovernance,
-  setAutoPauseMode, setCityPolicy, setCitySiegeDefense, setCityTroopType, setSupplyLink,
-  setTacticalMode, setTaxLevel, setWeatherFxEnabled, smartAutoDispatch, sowDiscord,
-  stratagemCooldownLeft, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
+  autoResolveTacticalSpec, availableEliteUnits, availableOfficersInCity, batchSetCityPolicy,
+  blendTraining, bribeDefection, buildCabinetBriefings, buildFort, buildTacticalBattleSpec,
+  buildingBuildDekads, buildingUpgradeCost, canBuildFort, castStratagem, checkOutcome,
+  checkSupplyLine, cityManpowerStats, cityTierInfo, claimMissionReward, clearSupplyLink,
+  computeCourtBonuses, computeFactionPrestige, computeOfficerSatisfaction, computeReformBonuses,
+  computeRegionalGovernorBonus, computeThreats, createArmyRecord, createCorps, createGameV2,
+  demandVassalage, demolishFort, deserializeStateV2, disbandCorps, dismissCabinetProposal,
+  dismissPendingNotice, dispatchArmy, dispatchEmergencyReinforce, drillCityTroops,
+  effectiveEngagedTroops, enactDecree, estimateFactionEconomy, evaluateCampaignMissions,
+  evaluateDeal, evaluateVassalDemand, executeDiplomacy, executeSpyOp, factionDoctrineFor,
+  fatigueEffectFor, findRoadPath, getCorpsForCity, getOfficersInCorps, getPlayerRegions,
+  getPlayerVassals, getSpyInCity, grantTreasure, hasDecree, hasReform, initTreasuresV6,
+  isHostileV2, isVassalRelation, issueImperialEdict, launchCoordinatedAttack,
+  launchTacticalBattleForCity, layCityTrap, maxSpySlots, maybeTriggerAiEnvoy, maybeTriggerDuel,
+  officerBattleArt, officerTreasureBonus, planCoordinatedAttack, plantSpy, prestigeRankForFaction,
+  previewCityRecruit, previewSmartDispatch, proposeDeal, rankProgressForFaction,
+  recallOfficerFromCorps, recallSpy, recruitCityTroops, recruitWanderingOfficer, redirectArmy,
+  refreshCabinetInbox, releaseVassal, renderDiploMatrixHtml, renderFactionCrestHtml,
+  renderHallOfFameHtml, renderOfficerAvatarHtml, renderPowerChartSvg, renderReplayMapSvg,
+  repairFort, requiredInfiltration, resolveCaptive, resolveDuelChoice, resolveEnvoyChoice,
+  resolveEventChoice, resolvePendingTacticalBattle, revokeTreasure, rewardOfficer,
+  sendOfficerToCorps, serializeStateV2, setAutoGovernance, setAutoPauseMode, setCityPolicy,
+  setCitySiegeDefense, setCityTroopType, setSupplyLink, setTacticalMode, setTaxLevel,
+  setWeatherFxEnabled, smartAutoDispatch, sowDiscord, stratagemCooldownLeft, tacticalStanceBonus,
+  trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "../dist/v2/engine.js";
 import { spawnWanderingHeroes } from "../dist/v2/arts.js";
 import { maybeTriggerEvent } from "../dist/v2/events.js";
@@ -1621,4 +1624,214 @@ test("7.0 委任军团首旬即主动出击（含远距破关开路）与非阻�
   st = dismissPendingNotice(st, "envoy");
   assert.equal(st.pendingEvent, null);
   assert.equal(st.pendingEnvoy, null);
+});
+
+test("8.0 破除人海战术：险关宽度 + 精锐训练 + 兵种克制 + 士气炸营溃逃实现以少胜多", () => {
+  // 1. Combat width caps excess troops sharply on narrow pass terrain
+  assert.equal(roadTerrain("changan", "luoyang"), "pass");
+  const wPassSmall = effectiveEngagedTroops(1100, "pass", "archer");
+  const wPassHuge = effectiveEngagedTroops(3300, "pass", "infantry");
+  assert.equal(wPassHuge.crowded, true);
+  assert.ok(wPassHuge.crowdPenaltyPct >= 50);
+  assert.ok(wPassHuge.effective < 1600, `险关 3300 人实际接战兵力应被大幅压缩，当前为 ${wPassHuge.effective}`);
+  assert.ok(wPassHuge.effective / wPassSmall.effective < 1.5, "3倍人数在险关中有效接战优势应小于1.5倍");
+
+  // 2. Real field battle on 潼关 (changan:luoyang, pass terrain):
+  // 1,100 elite archers (training 92, fatigue 0, elite commander) vs 3,100 tired militia infantry (training 15, fatigue 72, weak officer)
+  let st = createGameV2(world, 199, "cao");
+  st.cities.luoyang.owner = "cao";
+  st.cities.changan.owner = "ma";
+  st.armies = [];
+
+  const eliteOff = Object.values(st.officers)
+    .filter((o) => o.faction === "cao" && !o.armyId)
+    .sort((a, b) => b.command - a.command)[0];
+  const weakOff = Object.values(st.officers)
+    .filter((o) => o.faction === "ma" && !o.armyId)
+    .sort((a, b) => a.command - b.command)[0];
+  assert.ok(eliteOff && weakOff);
+  eliteOff.command = 96;
+  eliteOff.might = 88;
+  eliteOff.intellect = 94;
+  weakOff.command = 52;
+  weakOff.might = 55;
+  weakOff.intellect = 48;
+
+  const smallElite = createArmyRecord(world, st, {
+    faction: "cao",
+    from: "luoyang",
+    route: ["luoyang", "changan"],
+    officerKey: eliteOff.key,
+    troops: 1100,
+    troopType: "archer",
+    stance: "attack",
+    formation: "heyi",
+    training: 92,
+    fatigue: 0,
+  });
+  smallElite.progress = 0.48;
+  smallElite.morale = 95;
+  eliteOff.armyId = smallElite.id;
+
+  const hugeMilitia = createArmyRecord(world, st, {
+    faction: "ma",
+    from: "changan",
+    route: ["changan", "luoyang"],
+    officerKey: weakOff.key,
+    troops: 3100,
+    troopType: "infantry",
+    stance: "attack",
+    formation: "fengshi",
+    training: 15,
+    fatigue: 72,
+  });
+  hugeMilitia.progress = 0.48;
+  hugeMilitia.morale = 48;
+  weakOff.armyId = hugeMilitia.id;
+
+  st.armies.push(smallElite, hugeMilitia);
+
+  // Advance 1 dekad: field clash at Tongguan Pass (before hitting Chang'an walls)
+  st = advanceDekad(world, st, { skipAi: true, skipCorps: true });
+  const sawShockOrWin = st.lastTurnEvents.some((e) => e.text.includes("炸营") || e.text.includes("大胜") || e.text.includes("击溃"));
+  const remElite = st.armies.find((a) => a.id === smallElite.id);
+  const remHuge = st.armies.find((a) => a.id === hugeMilitia.id);
+  const eliteLostRatio = 1 - ((remElite?.troops ?? 0) / 1100);
+  const hugeLostRatio = 1 - ((remHuge?.troops ?? 0) / 3100);
+  assert.ok((remElite?.troops ?? 0) >= 800, `精锐小股劲旅扼守险关应以极低战损大胜，当前余兵 ${remElite?.troops}`);
+  assert.ok(hugeLostRatio > eliteLostRatio * 2.5, `乌合大军战损率(${hugeLostRatio.toFixed(2)})应远高于精锐(${eliteLostRatio.toFixed(2)})`);
+  assert.ok(sawShockOrWin, "应触发击溃或士气炸营溃逃战报");
+  assert.ok(!remHuge || remHuge.stance === "retreat" || remHuge.morale < 25, "3倍疲惫新兵应被精锐打崩溃逃");
+});
+
+test("8.0 农商壮丁池咬合、常规募兵 vs 紧急拉夫稀释训练与校场练兵闭环", () => {
+  let st = createGameV2(world, 199, "cao");
+  const cityKey = "xu";
+  st.factions.cao.treasury = 500;
+  st.factions.cao.grain = 500;
+  st.cities[cityKey].publicOrder = 82;
+  st.cities[cityKey].training = 70;
+  st.cities[cityKey].troops = 1400;
+
+  // 1. Upgrading farm increases manpower max & monthly recovery
+  const mpBefore = cityManpowerStats(st, st.cities[cityKey]);
+  st.cities[cityKey].buildings.farm = (st.cities[cityKey].buildings.farm || 0) + 2;
+  const mpAfterFarm = cityManpowerStats(st, st.cities[cityKey]);
+  assert.ok(mpAfterFarm.max > mpBefore.max);
+  assert.ok(mpAfterFarm.monthlyGain > mpBefore.monthlyGain);
+
+  // 2. Regular recruit consumes manpower and preserves most training
+  st.cities[cityKey].manpower = 1200;
+  const prevReg = previewCityRecruit(st, cityKey, "cao", { mode: "regular" });
+  const prevEmerg = previewCityRecruit(st, cityKey, "cao", { mode: "emergency" });
+  assert.ok(prevEmerg.amount > prevReg.amount, "紧急拉夫应比常规募兵短期多募兵");
+  assert.equal(prevReg.orderDrop, 3);
+  assert.equal(prevEmerg.orderDrop, 8);
+
+  const afterReg = recruitCityTroops(world, st, cityKey, { mode: "regular" });
+  assert.ok(afterReg.cities[cityKey].manpower < 1200, "常规募兵应扣减壮丁池");
+  assert.equal(afterReg.cities[cityKey].publicOrder, 79);
+
+  // 3. Emergency levy recruits massively but heavily dilutes training and drops publicOrder by 8
+  const afterEmerg = recruitCityTroops(world, st, cityKey, { mode: "emergency" });
+  assert.equal(afterEmerg.cities[cityKey].publicOrder, 74);
+  assert.ok(afterEmerg.cities[cityKey].training < afterReg.cities[cityKey].training - 4, "紧急拉夫应明显稀释老兵训练度");
+
+  // 4. Drill troops in barracks restores training & morale
+  const trBeforeDrill = afterEmerg.cities[cityKey].training;
+  const drilled = drillCityTroops(world, afterEmerg, cityKey);
+  assert.ok(drilled.cities[cityKey].training >= trBeforeDrill + 10, "校场大阅练兵应显著提升训练老兵度");
+  assert.ok(drilled.cities[cityKey].morale >= afterEmerg.cities[cityKey].morale);
+  assert.equal(trainingTierFor(88).id, "elite");
+  assert.equal(trainingTierFor(18).id, "militia");
+  assert.ok(blendTraining(1000, 80, 1000, 20) === 50);
+});
+
+test("8.0 远征疲惫与本土休整、战前阵型三角克制、会战速算与旧档 v7→v8 无缝升级", () => {
+  // 1. Stance rock-paper-scissors triangle
+  const stFH = tacticalStanceBonus("fengshi", "heyi");
+  const stHF = tacticalStanceBonus("heyi", "fangyuan");
+  const stFF = tacticalStanceBonus("fangyuan", "fengshi");
+  const stRev = tacticalStanceBonus("fengshi", "fangyuan");
+  assert.equal(stFH.relation, "counter");
+  assert.ok(stFH.atkMult > 1.3);
+  assert.equal(stHF.relation, "counter");
+  assert.ok(stHF.moraleDmgMult > 1.4);
+  assert.equal(stFF.relation, "counter");
+  assert.ok(stFF.defMult > 1.3);
+  assert.equal(stRev.relation, "countered");
+  assert.ok(stRev.defMult < 0.85);
+  assert.equal(Object.keys(TACTICAL_STANCES_V8).length, 3);
+  assert.equal(Object.keys(COMBAT_WIDTH_V8).length, 3);
+  assert.equal(Object.keys(RECRUIT_MODES_V8).length, 2);
+  assert.equal(TRAINING_TIERS_V8.length, 4);
+  assert.ok(fatigueEffectFor(0).mult > 1.0);
+  assert.ok(fatigueEffectFor(80).mult < 0.78);
+
+  // 2. Hostile march accumulates fatigue while friendly transit recovers fatigue
+  let st = createGameV2(world, 199, "cao");
+  st.armies = [];
+  const caoCities = Object.values(st.cities).filter((c) => c.owner === "cao");
+  const borderCity = caoCities.find((c) => (world.cities.find((w) => w.key === c.key)?.links || []).some((nb) => st.cities[nb]?.owner !== "cao"));
+  const enemyNb = (world.cities.find((w) => w.key === borderCity.key)?.links || []).find((nb) => st.cities[nb]?.owner !== "cao");
+  const friendlyNb = (world.cities.find((w) => w.key === borderCity.key)?.links || []).find((nb) => st.cities[nb]?.owner === "cao");
+  assert.ok(borderCity && enemyNb && friendlyNb);
+
+  const offs = availableOfficersInCity(st, borderCity.key, "cao");
+  const atkArmy = createArmyRecord(world, st, {
+    faction: "cao",
+    from: borderCity.key,
+    route: [borderCity.key, enemyNb],
+    officerKey: offs[0]?.key || null,
+    troops: 900,
+    troopType: "infantry",
+    stance: "attack",
+    fatigue: 10,
+  });
+  const restArmy = createArmyRecord(world, st, {
+    faction: "cao",
+    from: borderCity.key,
+    route: [borderCity.key, friendlyNb],
+    officerKey: offs[1]?.key || null,
+    troops: 900,
+    troopType: "infantry",
+    stance: "reinforce",
+    fatigue: 50,
+  });
+  st.armies.push(atkArmy, restArmy);
+  st = advanceDekad(world, st, { skipAi: true, skipCorps: true });
+  const atkAfter = st.armies.find((a) => a.id === atkArmy.id);
+  const restAfter = st.armies.find((a) => a.id === restArmy.id);
+  if (atkAfter) assert.ok(atkAfter.fatigue > 10, "敌境远征行军应累积疲惫度");
+  if (restAfter) assert.ok(restAfter.fatigue < 50, "己方本土调防行军应恢复疲惫度");
+
+  // 3. v8.0 autoResolveTacticalSpec respects stance + training + terrain width
+  const spec = {
+    kind: "field",
+    terrain: "pass",
+    weather: { id: "clear", name: "晴朗" },
+    playerSide: { troops: 1100, troopType: "archer", command: 92, training: 90, fatigue: 5, stance: "fengshi", morale: 92, eliteUnit: null, reformBonus: { combatMult: 1 } },
+    enemySide: { troops: 2400, troopType: "infantry", command: 62, training: 20, fatigue: 60, stance: "heyi", morale: 65, eliteUnit: null },
+  };
+  const outcome = autoResolveTacticalSpec(spec, { playerStance: "fengshi" });
+  assert.equal(outcome.playerWon, true, "战前阵型克制 + 险关宽度 + 精锐压制应在速算会战中实现以少胜多");
+
+  // 4. Legacy v7 save missing manpower/training/fatigue upgrades seamlessly via deserializeStateV2
+  const raw = JSON.parse(serializeStateV2(st));
+  for (const c of Object.values(raw.cities)) {
+    delete c.manpower;
+    delete c.training;
+  }
+  for (const a of raw.armies) {
+    delete a.training;
+    delete a.fatigue;
+  }
+  const restored = deserializeStateV2(world, JSON.stringify(raw));
+  const sampleCity = Object.values(restored.cities)[0];
+  assert.ok(Number.isFinite(sampleCity.manpower) && sampleCity.manpower > 0);
+  assert.ok(Number.isFinite(sampleCity.training) && sampleCity.training >= 35);
+  for (const a of restored.armies) {
+    assert.ok(Number.isFinite(a.training));
+    assert.ok(Number.isFinite(a.fatigue));
+  }
 });

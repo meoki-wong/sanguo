@@ -1,11 +1,16 @@
-// 经略三国 7.0 — 关键战役可视化战术会战沙盘（实时水墨战场 + 五大战术军令 + 攻城/野战双模式）
+// 经略三国 8.0 — 兵法战术会战沙盘（战前阵型克制 + 险关/江渡/平野地形宽度 + 敌将蓄力破招反制 + 士气炸营）
 
 import {
-  TROOP_TYPES, cityByKey, cityNameV2, clamp, factionColor, factionNameV2,
+  TROOP_TYPES, cityByKey, cityNameV2, clamp, factionColor, factionNameV2, roadTerrain,
+  troopCounterEffect,
 } from "./constants.js";
 import { officerBattleArt } from "./arts.js";
 import { recordBattleReport } from "./chronicle.js";
-import { ELITE_UNITS_V7, computeReformBonuses, ensureV7State } from "./reforms.js";
+import { ELITE_UNITS_V7, computeReformBonuses } from "./reforms.js";
+import {
+  COMBAT_WIDTH_V8, TACTICAL_STANCES_V8, effectiveEngagedTroops, ensureV8State,
+  fatigueEffectFor, tacticalStanceBonus, trainingTierFor,
+} from "./warfare.js";
 
 export const TACTICAL_COMMANDS_V7 = {
   fire_attack: {
@@ -26,35 +31,42 @@ export const TACTICAL_COMMANDS_V7 = {
   },
   ambush_pincer: {
     id: "ambush_pincer",
-    name: "伏兵夹击",
+    name: "伏兵破招",
     icon: "🌿",
     cost: 4,
-    cooldownMs: 4600,
-    desc: "自山林伏兵杀出两翼包抄，大幅削减敌军士气并迟滞敌军反扑。",
+    cooldownMs: 4400,
+    desc: "两翼伏兵杀出夹击！在敌将蓄力预警期间施放可直接【破招打断】并狂挫敌军 -26 士气！",
   },
   iron_wall: {
     id: "iron_wall",
     name: "固阵/云梯",
     icon: "🧱",
     cost: 2,
-    cooldownMs: 3000,
-    desc: "攻城战时架设云梯猛轰城防；野战/守城时结铁壁盾阵 4 秒减伤 55% 并振奋士气。",
+    cooldownMs: 2800,
+    desc: "攻城时架云梯猛轰城防；野战/防御时结铁壁盾阵 4 秒减伤 60%，完美化解敌将大招！",
   },
   hero_art: {
     id: "hero_art",
     name: "名将绝技",
     icon: "⚔️",
     cost: 5,
-    cooldownMs: 6500,
-    desc: "主将亲率亲卫纵马突阵发动专属战法，扭转战局乾坤！",
+    cooldownMs: 6200,
+    desc: "主将亲率亲卫突阵发动专属战法，亦可强行打断敌将蓄力并逆转士气乾坤！",
   },
 };
 
+function chooseEnemyStance(troopType, role, command = 72) {
+  if (role === "defender") return command >= 82 ? "fangyuan" : "heyi";
+  if (troopType === "cavalry" || troopType === "siege") return "fengshi";
+  if (troopType === "archer" || troopType === "navy") return "heyi";
+  return command >= 80 ? "fengshi" : "fangyuan";
+}
+
 /**
- * 根据当前攻城或野战交锋，构造可交互战术会战上下文
+ * 根据当前攻城或野战交锋，构造可交互战术会战上下文（含地形、训练度、疲惫度、阵型）
  */
 export function buildTacticalBattleSpec(world, state, { kind = "field", playerArmyId = null, enemyArmyId = null, cityKey = null }) {
-  ensureV7State(state);
+  ensureV8State(state);
   const player = state.player;
   const pReform = computeReformBonuses(state, player);
 
@@ -69,16 +81,19 @@ export function buildTacticalBattleSpec(world, state, { kind = "field", playerAr
 
     const leadAtt = attArmies[0];
     const attTroops = attArmies.reduce((s, a) => s + a.troops, 0);
+    const attTr = Math.round(attArmies.reduce((s, a) => s + (a.training ?? 52) * a.troops, 0) / Math.max(1, attTroops));
+    const attFat = Math.round(attArmies.reduce((s, a) => s + (a.fatigue ?? 0) * a.troops, 0) / Math.max(1, attTroops));
     const attOff = leadAtt.officer ? state.officers[leadAtt.officer] : null;
     const defOff = city.commander ? state.officers[city.commander] : null;
     const attArt = officerBattleArt(attOff);
     const defArt = officerBattleArt(defOff);
+    const terrain = roadTerrain(leadAtt.from, cityKey);
 
-    const playerSide = isPlayerAttacker ? {
+    const attSide = {
       role: "attacker",
-      faction: player,
-      factionName: factionNameV2(world, state, player),
-      color: factionColor(player),
+      faction: leadAtt.faction,
+      factionName: factionNameV2(world, state, leadAtt.faction),
+      color: factionColor(leadAtt.faction),
       officerKey: attOff?.key || null,
       officerName: attOff?.name || "中军主将",
       command: attOff?.command ?? 75,
@@ -86,61 +101,40 @@ export function buildTacticalBattleSpec(world, state, { kind = "field", playerAr
       troops: attTroops,
       troopType: leadAtt.troopType || "infantry",
       eliteUnit: leadAtt.eliteUnit || null,
+      training: attTr,
+      fatigue: attFat,
       morale: leadAtt.morale ?? 82,
       art: attArt,
       armyIds: attArmies.map((a) => a.id),
-    } : {
-      role: "defender",
-      faction: player,
-      factionName: factionNameV2(world, state, player),
-      color: factionColor(player),
-      officerKey: defOff?.key || null,
-      officerName: defOff?.name || "守城大将",
-      command: defOff?.command ?? 74,
-      might: defOff?.might ?? 72,
-      troops: city.troops,
-      troopType: city.troopType || "infantry",
-      eliteUnit: city.eliteUnit || null,
-      morale: city.morale ?? 82,
-      art: defArt,
-      armyIds: [],
+      stance: chooseEnemyStance(leadAtt.troopType, "attacker", attOff?.command ?? 75),
     };
-
-    const enemySide = isPlayerAttacker ? {
+    const defSide = {
       role: "defender",
       faction: city.owner,
       factionName: factionNameV2(world, state, city.owner),
       color: factionColor(city.owner),
       officerKey: defOff?.key || null,
-      officerName: defOff?.name || "城防守将",
-      command: defOff?.command ?? 70,
-      might: defOff?.might ?? 70,
+      officerName: defOff?.name || "守城大将",
+      command: defOff?.command ?? 72,
+      might: defOff?.might ?? 72,
       troops: city.troops,
       troopType: city.troopType || "infantry",
       eliteUnit: city.eliteUnit || null,
-      morale: city.morale ?? 78,
+      training: city.training ?? 52,
+      fatigue: 0,
+      morale: city.morale ?? 80,
       art: defArt,
       armyIds: [],
-    } : {
-      role: "attacker",
-      faction: leadAtt.faction,
-      factionName: factionNameV2(world, state, leadAtt.faction),
-      color: factionColor(leadAtt.faction),
-      officerKey: attOff?.key || null,
-      officerName: attOff?.name || "敌军统帅",
-      command: attOff?.command ?? 74,
-      might: attOff?.might ?? 74,
-      troops: attTroops,
-      troopType: leadAtt.troopType || "infantry",
-      eliteUnit: leadAtt.eliteUnit || null,
-      morale: leadAtt.morale ?? 80,
-      art: attArt,
-      armyIds: attArmies.map((a) => a.id),
+      stance: chooseEnemyStance(city.troopType, "defender", defOff?.command ?? 72),
     };
+
+    const playerSide = isPlayerAttacker ? attSide : defSide;
+    const enemySide = isPlayerAttacker ? defSide : attSide;
 
     return {
       id: `tb-siege-${cityKey}-${state.turn}`,
       kind: "siege",
+      terrain,
       title: `${cityNameV2(world, cityKey)} · ${isPlayerAttacker ? "破城决战" : "守城血战"}`,
       location: cityNameV2(world, cityKey),
       cityKey,
@@ -162,11 +156,13 @@ export function buildTacticalBattleSpec(world, state, { kind = "field", playerAr
 
   const pOff = pArmy.officer ? state.officers[pArmy.officer] : null;
   const eOff = eArmy.officer ? state.officers[eArmy.officer] : null;
+  const terrain = roadTerrain(pArmy.from, pArmy.to);
   const loc = `${cityNameV2(world, pArmy.from)}—${cityNameV2(world, pArmy.to)}`;
   return {
     id: `tb-field-${pArmy.id}-${eArmy.id}-${state.turn}`,
     kind: "field",
-    title: `${loc} · 野外大会战`,
+    terrain,
+    title: `${loc} · ${COMBAT_WIDTH_V8[terrain]?.name || "野外"}大会战`,
     location: loc,
     cityKey: pArmy.to,
     weather: state.weather || { key: "clear", name: "晴朗", fireMult: 1 },
@@ -187,9 +183,12 @@ export function buildTacticalBattleSpec(world, state, { kind = "field", playerAr
       troops: pArmy.troops,
       troopType: pArmy.troopType || "infantry",
       eliteUnit: pArmy.eliteUnit || null,
+      training: pArmy.training ?? 52,
+      fatigue: pArmy.fatigue ?? 0,
       morale: pArmy.morale ?? 82,
       art: officerBattleArt(pOff),
       armyIds: [pArmy.id],
+      stance: "heyi",
     },
     enemySide: {
       role: "defender",
@@ -203,9 +202,12 @@ export function buildTacticalBattleSpec(world, state, { kind = "field", playerAr
       troops: eArmy.troops,
       troopType: eArmy.troopType || "infantry",
       eliteUnit: eArmy.eliteUnit || null,
+      training: eArmy.training ?? 52,
+      fatigue: eArmy.fatigue ?? 0,
       morale: eArmy.morale ?? 80,
       art: officerBattleArt(eOff),
       armyIds: [eArmy.id],
+      stance: chooseEnemyStance(eArmy.troopType, "defender", eOff?.command ?? 72),
     },
   };
 }
@@ -214,7 +216,7 @@ export function buildTacticalBattleSpec(world, state, { kind = "field", playerAr
  * 把可视化战术会战结果精确写回大战略战局状态
  */
 export function applyTacticalBattleOutcome(world, state, spec, result) {
-  const next = ensureV7State(structuredClone(state));
+  const next = ensureV8State(structuredClone(state));
   const player = next.player;
   const pWon = Boolean(result.playerWon);
   const pRem = Math.max(0, Math.round(result.playerTroopsLeft ?? 0));
@@ -237,17 +239,18 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
 
     city.wall = wallLeft;
     city.troops = defRemTotal;
-    city.morale = clamp(isPlayerAtt ? (pWon ? 20 : 75) : (pWon ? 82 : 20), 10, 100);
+    city.morale = clamp(isPlayerAtt ? (pWon ? 20 : 78) : (pWon ? 85 : 20), 10, 100);
+    if (!isPlayerAtt && pWon) city.training = clamp((city.training ?? 52) + 8, 0, 100);
 
     for (const a of attArmies) {
       const share = a.troops / totalInitAtt;
       a.troops = Math.round(attRemTotal * share);
-      a.morale = clamp((isPlayerAtt ? pWon : !pWon) ? 88 : 28, 12, 100);
+      a.morale = clamp((isPlayerAtt ? pWon : !pWon) ? 88 : 26, 12, 100);
+      if (isPlayerAtt && pWon) a.training = clamp((a.training ?? 52) + 8, 0, 100);
     }
 
     const attWon = isPlayerAtt ? pWon : !pWon;
     if (attWon && attRemTotal > 0) {
-      // City captured by attacker!
       const winnerFk = isPlayerAtt ? player : spec.enemySide.faction;
       const prevOwner = city.owner;
       city.owner = winnerFk;
@@ -257,8 +260,10 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
       city.governor = null;
       city.commander = null;
       let merged = 0;
+      let trWeighted = 0;
       for (const a of attArmies) {
         merged += a.troops;
+        trWeighted += a.troops * (a.training ?? 58);
         if (a.officer && next.officers[a.officer]) {
           next.officers[a.officer].armyId = null;
           next.officers[a.officer].city = spec.cityKey;
@@ -270,6 +275,7 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
         a.troops = 0;
       }
       city.troops = Math.max(380, merged);
+      city.training = clamp(Math.round(trWeighted / Math.max(1, merged)), 35, 100);
       delete next.sieges[spec.cityKey];
       events.push({
         turn: next.turn,
@@ -281,7 +287,6 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
         text: `🚩 亲临督战大捷！「${cityNameV2(world, spec.cityKey)}」城破易帜，毙敌 ${eLoss.toLocaleString()}、自损 ${pLoss.toLocaleString()}！`,
       });
     } else if (!attWon) {
-      // Attacker repulsed and routed!
       for (const a of attArmies) {
         if (a.troops < 180) {
           a.troops = 0;
@@ -317,14 +322,15 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
       });
     }
   } else {
-    // Field battle update
     const pArmy = next.armies.find((a) => a.id === spec.playerSide.armyIds?.[0]);
     const eArmy = next.armies.find((a) => a.id === spec.enemySide.armyIds?.[0]);
     if (pArmy) {
       pArmy.troops = pRem;
       pArmy.engagedWith = null;
       pArmy.engageRounds = 0;
-      pArmy.morale = clamp(pWon ? 88 : 26, 12, 100);
+      pArmy.morale = clamp(pWon ? 88 : 24, 12, 100);
+      pArmy.training = clamp((pArmy.training ?? 52) + (pWon ? 8 : 3), 0, 100);
+      pArmy.fatigue = clamp((pArmy.fatigue ?? 0) + 12, 0, 100);
       if (pWon) {
         if (pArmy.stance === "engaged") pArmy.stance = "attack";
         if (pArmy.officer && next.officers[pArmy.officer]) {
@@ -348,7 +354,8 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
       eArmy.troops = eRem;
       eArmy.engagedWith = null;
       eArmy.engageRounds = 0;
-      eArmy.morale = clamp(!pWon ? 88 : 24, 12, 100);
+      eArmy.morale = clamp(!pWon ? 88 : 22, 12, 100);
+      eArmy.fatigue = clamp((eArmy.fatigue ?? 0) + 18, 0, 100);
       if (!pWon) {
         if (eArmy.stance === "engaged") eArmy.stance = "attack";
       } else if (eArmy.troops >= 160) {
@@ -373,7 +380,7 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
       pos: locPos,
       winnerLoss: pWon ? pLoss : eLoss,
       loserLoss: pWon ? eLoss : pLoss,
-      text: `⚔️ 亲临会战${pWon ? "大捷" : "惜败"}！${spec.title}：毙敌 ${eLoss.toLocaleString()}、自损 ${pLoss.toLocaleString()}。`,
+      text: `⚔️ 亲临会战${pWon ? "大捷" : "惜败"}！${spec.title}${result.counterCount ? `（破招反制 ${result.counterCount} 次）` : ""}：毙敌 ${eLoss.toLocaleString()}、自损 ${pLoss.toLocaleString()}。`,
     });
   }
 
@@ -382,7 +389,6 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
     next.reformPoints[player] = clamp((next.reformPoints[player] || 0) + 6, 0, 999);
   }
 
-  // Clean zero-troop armies and release officers safely
   next.armies = next.armies.filter((a) => a.troops > 0);
   for (const off of Object.values(next.officers || {})) {
     if (off.armyId && !next.armies.some((a) => a.id === off.armyId)) {
@@ -402,10 +408,13 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
     attacker: { faction: spec.playerSide.faction, officer: spec.playerSide.officerName, troops: pRem },
     defender: { faction: spec.enemySide.faction, officer: spec.enemySide.officerName, troops: eRem },
     factors: [
+      `战场地形：${COMBAT_WIDTH_V8[spec.terrain]?.name || "平野"}`,
+      result.stanceLabel || "正阵交锋",
+      result.counterCount ? `⚡ 破招反制敌将大招 ${result.counterCount} 次` : null,
+      result.moraleRout ? "💥 击溃敌军士气引发全线炸营" : null,
       `指挥军令：${(result.usedCommands || []).join("、") || "稳阵推进"}`,
-      spec.playerSide.eliteUnit ? `王牌精锐：${ELITE_UNITS_V7[spec.playerSide.eliteUnit]?.name}` : "常规主力",
-      `天时：${spec.weather?.name || "晴朗"}`,
-    ],
+      spec.playerSide.eliteUnit ? `王牌精锐：${ELITE_UNITS_V7[spec.playerSide.eliteUnit]?.name}` : null,
+    ].filter(Boolean),
     losses: { winner: pWon ? pLoss : eLoss, loser: pWon ? eLoss : pLoss },
   });
 
@@ -416,30 +425,44 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
 }
 
 /**
- * 一键自动速算一场待决的战术会战（给偏好纯宏观推演的玩家零阻碍跳过）
+ * 一键自动速算一场待决的战术会战（综合战场宽度、精锐训练、疲惫、兵种克制与阵型克制）
  */
 export function autoResolveTacticalSpec(spec) {
+  const terrain = spec.terrain || "plain";
+  const pW = effectiveEngagedTroops(spec.playerSide.troops, terrain, spec.playerSide.troopType, spec.playerSide.role === "defender").effective;
+  const eW = effectiveEngagedTroops(spec.enemySide.troops, terrain, spec.enemySide.troopType, spec.enemySide.role === "defender").effective;
+  const pTr = trainingTierFor(spec.playerSide.training ?? 52).mult;
+  const eTr = trainingTierFor(spec.enemySide.training ?? 52).mult;
+  const pFat = fatigueEffectFor(spec.playerSide.fatigue ?? 0).mult;
+  const eFat = fatigueEffectFor(spec.enemySide.fatigue ?? 0).mult;
+  const cPE = troopCounterEffect(spec.playerSide.troopType, spec.enemySide.troopType, terrain, spec.weather).mult;
+  const cEP = troopCounterEffect(spec.enemySide.troopType, spec.playerSide.troopType, terrain, spec.weather).mult;
   const pElite = spec.playerSide.eliteUnit ? ELITE_UNITS_V7[spec.playerSide.eliteUnit] : null;
   const eElite = spec.enemySide.eliteUnit ? ELITE_UNITS_V7[spec.enemySide.eliteUnit] : null;
-  const pPow = spec.playerSide.troops * (0.85 + spec.playerSide.command * 0.004) * (pElite?.atkMult || 1) * (spec.playerReformCombatMult || 1);
-  const ePow = spec.enemySide.troops * (0.85 + spec.enemySide.command * 0.004) * (eElite?.defMult || 1) * (spec.kind === "siege" && spec.playerSide.role === "attacker" ? 1.12 : 1);
+  const stBonus = tacticalStanceBonus(spec.playerSide.stance || "heyi", spec.enemySide.stance || "heyi");
+
+  const pPow = pW * pTr * pFat * cPE * stBonus.atkMult * (0.75 + spec.playerSide.command * 0.0085) * (pElite?.atkMult || 1) * (spec.playerReformCombatMult || 1);
+  const ePow = eW * eTr * eFat * cEP * (0.75 + spec.enemySide.command * 0.0085) * (eElite?.defMult || 1) * (spec.kind === "siege" && spec.playerSide.role === "attacker" ? 1.1 : 1);
   const ratio = pPow / Math.max(150, ePow);
   const playerWon = ratio >= 0.96;
-  const pLossPct = clamp(playerWon ? 0.24 / Math.max(0.75, ratio) : 0.48, 0.08, 0.72);
-  const eLossPct = clamp(playerWon ? 0.56 * Math.min(1.4, ratio) : 0.26 * ratio, 0.1, 0.88);
+  const pLossPct = clamp(playerWon ? 0.22 / Math.max(0.75, ratio) : 0.46, 0.08, 0.7);
+  const eLossPct = clamp(playerWon ? 0.56 * Math.min(1.4, ratio) : 0.24 * ratio, 0.1, 0.88);
   return {
     playerWon,
     playerTroopsLeft: Math.max(0, Math.round(spec.playerSide.troops * (1 - pLossPct))),
     enemyTroopsLeft: Math.max(0, Math.round(spec.enemySide.troops * (1 - eLossPct))),
     wallLeft: spec.kind === "siege" ? (playerWon && spec.playerSide.role === "attacker" ? 0 : Math.max(40, Math.round((spec.wall || 200) * 0.6))) : 0,
     usedCommands: ["军团自动督战"],
+    stanceLabel: stBonus.label,
+    counterCount: 0,
+    moraleRout: ratio >= 1.45,
   };
 }
 
 /**
- * 挂载并驱动 60fps 水墨可视化战术会战 Canvas（约 16-22 秒高燃决胜）
+ * 挂载并驱动 60fps 8.0 升级版水墨战术会战 Canvas（地形宽度 + 战前阵型克制 + 敌将读条预警与破招反制 + 士气炸营）
  */
-export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, onFinish } = {}) {
+export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = "heyi", onHudUpdate, onFinish } = {}) {
   const ctx = canvas.getContext("2d");
   const W = 720;
   const H = 360;
@@ -448,8 +471,16 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
   canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+  const terrain = spec.terrain || "plain";
   const pElite = spec.playerSide.eliteUnit ? ELITE_UNITS_V7[spec.playerSide.eliteUnit] : null;
   const eElite = spec.enemySide.eliteUnit ? ELITE_UNITS_V7[spec.enemySide.eliteUnit] : null;
+  const pTr = trainingTierFor(spec.playerSide.training ?? 52);
+  const eTr = trainingTierFor(spec.enemySide.training ?? 52);
+  const pFat = fatigueEffectFor(spec.playerSide.fatigue ?? 0);
+  const eFat = fatigueEffectFor(spec.enemySide.fatigue ?? 0);
+  const cPE = troopCounterEffect(spec.playerSide.troopType, spec.enemySide.troopType, terrain, spec.weather);
+  const cEP = troopCounterEffect(spec.enemySide.troopType, spec.playerSide.troopType, terrain, spec.weather);
+  const stBonus = tacticalStanceBonus(playerStance, spec.enemySide.stance || "heyi");
   const isSiege = spec.kind === "siege";
   const playerIsAttacker = spec.playerSide.role === "attacker";
 
@@ -458,7 +489,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     finished: false,
     speed: 1,
     elapsed: 0,
-    orders: 4.5,
+    orders: 5.0,
     maxOrders: 10,
     pTroops: spec.playerSide.troops,
     pMaxTroops: Math.max(1, spec.playerSide.troops),
@@ -470,7 +501,10 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     wallMax: isSiege ? Math.max(100, spec.wallMax || 480) : 0,
     ironWallUntil: 0,
     ambushSlowUntil: 0,
-    enemyFireCooldown: 4.2,
+    nextTelegraphAt: 3.4,
+    telegraph: null, // { name, icon, startsAt, firesAt, dur }
+    counterCount: 0,
+    moraleRout: false,
     cooldowns: {},
     usedCommands: [],
     squads: [],
@@ -479,40 +513,39 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     callouts: [],
   };
 
-  // Spawn 5 visual regiments per side (Front, Center, Flanks, Rear Archers/Siege)
-  const lanes = [86, 138, 188, 240, 290];
+  // Visual formation positioning based on chosen stance (锋矢 / 鹤翼 / 方圆)
+  const lanes = terrain === "pass" ? [118, 152, 184, 216, 248] : [86, 138, 188, 240, 290];
   const pIcon = pElite?.icon || TROOP_TYPES[spec.playerSide.troopType]?.icon || "🛡️";
   const eIcon = eElite?.icon || TROOP_TYPES[spec.enemySide.troopType]?.icon || "🛡️";
 
   for (let i = 0; i < 5; i += 1) {
+    const pOffX = playerStance === "fengshi"
+      ? (i === 2 ? 56 : i === 1 || i === 3 ? 22 : -14)
+      : playerStance === "heyi"
+        ? (i === 0 || i === 4 ? 46 : i === 2 ? -6 : 16)
+        : (i === 2 ? 12 : 18);
     sim.squads.push({
       side: "player",
       lane: i,
-      x: 92 + (i === 2 ? 26 : i === 0 || i === 4 ? -10 : 12),
+      x: 96 + pOffX,
       y: lanes[i],
-      vx: 0,
-      role: i === 0 || i === 4 ? "flank" : i === 2 ? "center" : "line",
       icon: pIcon,
       color: spec.playerSide.color,
       elite: Boolean(pElite),
-      hp: 100,
     });
     sim.squads.push({
       side: "enemy",
       lane: i,
-      x: (isSiege && playerIsAttacker ? 565 : 625) - (i === 2 ? 24 : i === 0 || i === 4 ? -8 : 10),
+      x: (isSiege && playerIsAttacker ? 565 : 622) - (i === 2 ? 24 : i === 0 || i === 4 ? -8 : 10),
       y: lanes[i],
-      vx: 0,
-      role: i === 0 || i === 4 ? "flank" : i === 2 ? "center" : "line",
       icon: eIcon,
       color: spec.enemySide.color,
       elite: Boolean(eElite),
-      hp: 100,
     });
   }
 
   function addCallout(text, x, y, color = "#ffd977", big = false) {
-    sim.callouts.push({ text, x, y, color, big, age: 0, dur: big ? 1.75 : 1.15 });
+    sim.callouts.push({ text, x, y, color, big, age: 0, dur: big ? 1.85 : 1.2 });
   }
 
   function addBurst(x, y, color, count = 14, radius = 36) {
@@ -522,6 +555,9 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       sim.vfx.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, r: 2.2 + Math.random() * 3.2, color, age: 0, dur: 0.45 + Math.random() * 0.4 });
     }
   }
+
+  // Opening stance callout
+  addCallout(`${TACTICAL_STANCES_V8[playerStance]?.icon || ""} ${stBonus.label}！`, 360, 72, stBonus.relation === "counter" ? "#84f2ad" : "#ffd977", true);
 
   function triggerCommand(cmdId) {
     if (sim.finished) return { ok: false, reason: "会战已结束" };
@@ -536,37 +572,48 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     if (!sim.usedCommands.includes(cmd.name)) sim.usedCommands.push(cmd.name);
 
     const fireMult = spec.weather?.fireMult ?? 1;
-    const pMult = (spec.playerReformCombatMult || 1) * (pElite?.atkMult || 1);
+    const pMult = (spec.playerReformCombatMult || 1) * (pElite?.atkMult || 1) * pTr.mult * stBonus.atkMult;
+    const enemyTelegraphing = Boolean(sim.telegraph);
 
     if (cmdId === "fire_attack") {
       sound?.play?.("fire");
-      const dmg = Math.max(65, Math.round(sim.eMaxTroops * 0.14 * fireMult * pMult));
+      const dmg = Math.max(65, Math.round(sim.eMaxTroops * 0.13 * fireMult * Math.min(1.5, pMult)));
       sim.eTroops = Math.max(0, sim.eTroops - dmg);
-      sim.eMorale = clamp(sim.eMorale - Math.round(14 * fireMult), 0, 100);
+      sim.eMorale = clamp(sim.eMorale - Math.round(16 * fireMult * stBonus.moraleDmgMult / eTr.moraleResist), 0, 100);
       addBurst(440, 185, "#ff7236", 26, 56);
       addBurst(480, 145, "#ffc247", 18, 42);
       addCallout(`🔥 火攻破阵 -${dmg}`, 455, 130, "#ff9248", true);
     } else if (cmdId === "cavalry_flank") {
       sound?.play?.("march");
-      const dmg = Math.max(70, Math.round(sim.eMaxTroops * 0.15 * pMult));
+      const dmg = Math.max(70, Math.round(sim.eMaxTroops * 0.14 * Math.min(1.5, pMult)));
       sim.eTroops = Math.max(0, sim.eTroops - dmg);
-      sim.eMorale = clamp(sim.eMorale - 12, 0, 100);
+      sim.eMorale = clamp(sim.eMorale - Math.round(15 * stBonus.moraleDmgMult / eTr.moraleResist), 0, 100);
       sim.pMorale = clamp(sim.pMorale + 6, 0, 100);
       addBurst(520, 88, "#f3c75f", 20, 46);
       addBurst(520, 290, "#f3c75f", 20, 46);
       addCallout(`🐎 铁骑绕后突袭 -${dmg}`, 485, 82, "#ffd977", true);
     } else if (cmdId === "ambush_pincer") {
       sound?.play?.("clash");
-      const dmg = Math.max(60, Math.round(sim.eMaxTroops * 0.13 * pMult));
+      const dmg = Math.max(65, Math.round(sim.eMaxTroops * (enemyTelegraphing ? 0.18 : 0.12) * Math.min(1.5, pMult)));
       sim.eTroops = Math.max(0, sim.eTroops - dmg);
-      sim.eMorale = clamp(sim.eMorale - 18, 0, 100);
       sim.ambushSlowUntil = sim.elapsed + 4.5;
-      addBurst(370, 74, "#6be29b", 18, 40);
-      addBurst(370, 304, "#6be29b", 18, 40);
-      addCallout(`🌿 两翼伏兵杀出 -${dmg}`, 390, 180, "#84f2ad", true);
+      if (enemyTelegraphing) {
+        const broken = sim.telegraph.name;
+        sim.telegraph = null;
+        sim.counterCount += 1;
+        sim.eMorale = clamp(sim.eMorale - 28, 0, 100);
+        sim.pMorale = clamp(sim.pMorale + 10, 0, 100);
+        addBurst(420, 185, "#6be29b", 32, 68);
+        addCallout(`⚡ 伏兵破招！打断「${broken}」士气-28！`, 360, 145, "#84f2ad", true);
+      } else {
+        sim.eMorale = clamp(sim.eMorale - Math.round(18 / eTr.moraleResist), 0, 100);
+        addBurst(370, 74, "#6be29b", 18, 40);
+        addBurst(370, 304, "#6be29b", 18, 40);
+        addCallout(`🌿 两翼伏兵杀出 -${dmg}`, 390, 180, "#84f2ad", true);
+      }
     } else if (cmdId === "iron_wall") {
       sound?.play?.("siege");
-      if (isSiege && playerIsAttacker && sim.wall > 0) {
+      if (isSiege && playerIsAttacker && sim.wall > 0 && !enemyTelegraphing) {
         const wDmg = Math.max(55, Math.round(sim.wallMax * 0.28 * (spec.playerReformSiegeMult || 1)));
         sim.wall = Math.max(0, sim.wall - wDmg);
         const gDmg = Math.max(40, Math.round(sim.eMaxTroops * 0.08));
@@ -576,21 +623,28 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       } else {
         sim.ironWallUntil = sim.elapsed + 4.2;
         sim.pMorale = clamp(sim.pMorale + 14, 0, 100);
-        addBurst(250, 185, "#74c2f7", 20, 42);
-        addCallout("🛡️ 铁壁盾阵 · 减伤55%", 265, 140, "#8fd4ff", true);
+        addBurst(250, 185, "#74c2f7", 22, 46);
+        addCallout(enemyTelegraphing ? "🛡️ 铁壁就位 · 准备硬扛敌招！" : "🛡️ 铁壁盾阵 · 减伤60%", 265, 140, "#8fd4ff", true);
       }
     } else if (cmdId === "hero_art") {
       sound?.play?.("duel");
       const art = spec.playerSide.art || { icon: "⚔️", name: "三军奋威" };
-      const dmg = Math.max(95, Math.round(sim.eMaxTroops * 0.21 * pMult));
+      const dmg = Math.max(95, Math.round(sim.eMaxTroops * 0.2 * Math.min(1.6, pMult)));
       sim.eTroops = Math.max(0, sim.eTroops - dmg);
-      sim.eMorale = clamp(sim.eMorale - 20, 0, 100);
       sim.pMorale = clamp(sim.pMorale + 16, 0, 100);
+      if (enemyTelegraphing) {
+        sim.telegraph = null;
+        sim.counterCount += 1;
+        sim.eMorale = clamp(sim.eMorale - 30, 0, 100);
+        addCallout(`⚡ ${spec.playerSide.officerName}破招绝技！-${dmg}`, 360, 155, "#ffe985", true);
+      } else {
+        sim.eMorale = clamp(sim.eMorale - Math.round(22 / eTr.moraleResist), 0, 100);
+        addCallout(`${art.icon} ${spec.playerSide.officerName}·${art.name}! -${dmg}`, 360, 165, "#ffe985", true);
+      }
       if (isSiege && playerIsAttacker && sim.wall > 0) {
         sim.wall = Math.max(0, sim.wall - Math.round(sim.wallMax * 0.2));
       }
       addBurst(390, 185, "#ffe47a", 34, 74);
-      addCallout(`${art.icon} ${spec.playerSide.officerName}·${art.name}! -${dmg}`, 360, 165, "#ffe985", true);
     }
     return { ok: true };
   }
@@ -600,8 +654,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     sim.finished = true;
     sim.running = false;
     if (forceAuto) {
-      const pRatio = (sim.pTroops / sim.pMaxTroops) * (0.5 + sim.pMorale / 160);
-      const eRatio = (sim.eTroops / sim.eMaxTroops) * (0.5 + sim.eMorale / 160);
+      const pRatio = (sim.pTroops / sim.pMaxTroops) * (0.5 + sim.pMorale / 150) * pTr.mult;
+      const eRatio = (sim.eTroops / sim.eMaxTroops) * (0.5 + sim.eMorale / 150) * eTr.mult;
       if (pRatio >= eRatio) {
         sim.eTroops = Math.max(0, Math.round(sim.eTroops * 0.45));
         sim.eMorale = 0;
@@ -611,7 +665,11 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
         sim.pMorale = 0;
       }
     }
-    const playerWon = sim.eTroops <= 0 || sim.eMorale <= 0 || (sim.pTroops / sim.pMaxTroops >= sim.eTroops / sim.eMaxTroops);
+    const playerWon = sim.eTroops <= 25 || sim.eMorale <= 14 || (sim.pTroops / sim.pMaxTroops >= sim.eTroops / sim.eMaxTroops && sim.pMorale > 14);
+    if (playerWon && sim.eMorale <= 14 && sim.eTroops > 100) {
+      sim.moraleRout = true;
+      sim.eTroops = Math.max(0, Math.round(sim.eTroops * 0.72));
+    }
     sound?.play?.(playerWon ? "victory" : "alert");
     onFinish?.({
       playerWon,
@@ -619,6 +677,9 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       enemyTroopsLeft: Math.max(0, Math.round(sim.eTroops)),
       wallLeft: Math.max(0, Math.round(sim.wall)),
       usedCommands: sim.usedCommands,
+      stanceLabel: stBonus.label,
+      counterCount: sim.counterCount,
+      moraleRout: sim.moraleRout,
     });
   }
 
@@ -626,29 +687,26 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     const sdt = dt * sim.speed;
     sim.elapsed += sdt;
 
-    // Order point regeneration
-    const regen = (0.78 + (spec.tacticalRegenBonus || 0)) * sdt;
+    const regen = (0.82 + (spec.tacticalRegenBonus || 0)) * sdt;
     sim.orders = Math.min(sim.maxOrders, sim.orders + regen);
 
-    // Move regiments toward clash center (x ~ 355, or wall x ~ 525 in siege)
     const clashX = isSiege && playerIsAttacker && sim.wall > 0 ? 495 : 360;
     for (const sq of sim.squads) {
       const targetX = sq.side === "player" ? clashX - 24 : clashX + 24;
       const dx = targetX - sq.x;
       if (Math.abs(dx) > 4) {
-        const spd = (sq.side === "enemy" && sim.elapsed < sim.ambushSlowUntil) ? 18 : 42;
+        const spd = (sq.side === "enemy" && sim.elapsed < sim.ambushSlowUntil) ? 18 : 44;
         sq.x += Math.sign(dx) * Math.min(Math.abs(dx), spd * sdt);
       }
     }
 
-    // Periodic arrow volleys
     if (Math.random() < sdt * 3.8) {
       const fromP = Math.random() < 0.52;
       sim.projectiles.push({
         x: fromP ? 220 : 500,
-        y: 85 + Math.random() * 200,
+        y: lanes[0] + Math.random() * (lanes[4] - lanes[0]),
         tx: fromP ? 460 + Math.random() * 60 : 210 + Math.random() * 60,
-        ty: 85 + Math.random() * 200,
+        ty: lanes[0] + Math.random() * (lanes[4] - lanes[0]),
         p: 0,
         color: fromP ? "#f7d774" : "#ff866b",
       });
@@ -656,44 +714,70 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     for (const pr of sim.projectiles) pr.p += sdt * 1.9;
     sim.projectiles = sim.projectiles.filter((pr) => pr.p < 1);
 
-    // Continuous frontline combat attrition once regiments engage (~1.8s in)
+    // Frontline combat using v8.0 effective terrain width + training + fatigue + counters + stance!
     if (sim.elapsed >= 1.5) {
-      const pCmd = 0.86 + (spec.playerSide.command || 75) * 0.0045;
-      const eCmd = 0.86 + (spec.enemySide.command || 72) * 0.0045;
-      const pAtk = (sim.pTroops * 0.048 * pCmd * (pElite?.atkMult || 1) * (spec.playerReformCombatMult || 1)) * (0.65 + sim.pMorale / 180);
-      const eAtk = (sim.eTroops * 0.046 * eCmd * (eElite?.atkMult || 1)) * (0.65 + sim.eMorale / 180)
-        * (sim.elapsed < sim.ironWallUntil ? 0.45 : 1)
+      const pEff = effectiveEngagedTroops(sim.pTroops, terrain, spec.playerSide.troopType, !playerIsAttacker).effective;
+      const eEff = effectiveEngagedTroops(sim.eTroops, terrain, spec.enemySide.troopType, playerIsAttacker).effective;
+      const pCmd = 0.78 + (spec.playerSide.command || 75) * 0.008;
+      const eCmd = 0.78 + (spec.enemySide.command || 72) * 0.008;
+
+      const pAtk = (pEff * 0.048 * pCmd * pTr.mult * pFat.mult * cPE.mult * stBonus.atkMult * (pElite?.atkMult || 1) * (spec.playerReformCombatMult || 1))
+        * (0.65 + sim.pMorale / 180);
+      const eAtk = (eEff * 0.045 * eCmd * eTr.mult * eFat.mult * cEP.mult * (eElite?.atkMult || 1))
+        * (0.65 + sim.eMorale / 180)
+        / stBonus.defMult
+        * (sim.elapsed < sim.ironWallUntil ? 0.4 : 1)
         * (sim.elapsed < sim.ambushSlowUntil ? 0.72 : 1);
 
-      const wallDef = isSiege && playerIsAttacker && sim.wall > 0 ? 0.58 : 1;
+      const wallDef = isSiege && playerIsAttacker && sim.wall > 0 ? 0.6 : 1;
       const eDmg = Math.max(8, pAtk * wallDef * sdt);
-      const pDmg = Math.max(7, eAtk * (isSiege && !playerIsAttacker && sim.wall > 0 ? 0.65 : 1) * sdt);
+      const pDmg = Math.max(6, eAtk * (isSiege && !playerIsAttacker && sim.wall > 0 ? 0.65 : 1) * sdt);
 
       sim.eTroops = Math.max(0, sim.eTroops - eDmg);
       sim.pTroops = Math.max(0, sim.pTroops - pDmg);
 
       if (isSiege && sim.wall > 0) {
-        const wDps = (playerIsAttacker ? pAtk * 0.34 * (spec.playerReformSiegeMult || 1) : eAtk * 0.28);
+        const wDps = (playerIsAttacker ? pAtk * 0.36 * (spec.playerReformSiegeMult || 1) : eAtk * 0.28);
         sim.wall = Math.max(0, sim.wall - wDps * sdt);
       }
 
-      sim.eMorale = clamp(sim.eMorale - (eDmg / sim.eMaxTroops) * 58, 0, 100);
-      sim.pMorale = clamp(sim.pMorale - (pDmg / sim.pMaxTroops) * 52, 0, 100);
+      sim.eMorale = clamp(sim.eMorale - ((eDmg / sim.eMaxTroops) * 64 * stBonus.moraleDmgMult * eFat.moralePenalty) / eTr.moraleResist, 0, 100);
+      sim.pMorale = clamp(sim.pMorale - ((pDmg / sim.pMaxTroops) * 52 * pFat.moralePenalty) / pTr.moraleResist, 0, 100);
 
       if (Math.random() < sdt * 3.2) {
-        addBurst(clashX + (Math.random() - 0.5) * 32, 95 + Math.random() * 180, "#ffd480", 5, 16);
+        addBurst(clashX + (Math.random() - 0.5) * 32, lanes[0] + Math.random() * (lanes[4] - lanes[0]), "#ffd480", 5, 16);
       }
     }
 
-    // Enemy tactical counter-maneuver every ~5.5s
-    sim.enemyFireCooldown -= sdt;
-    if (sim.enemyFireCooldown <= 0 && sim.eTroops > 80) {
-      sim.enemyFireCooldown = 5.4;
-      const dmg = Math.round(sim.pMaxTroops * 0.075 * (sim.elapsed < sim.ironWallUntil ? 0.45 : 1));
+    // Enemy telegraphed special move (2.8s warning window for counter-play!)
+    if (!sim.telegraph && sim.elapsed >= sim.nextTelegraphAt && sim.eTroops > 100) {
+      const eArt = spec.enemySide.art || { icon: "🔥", name: "猛烈突阵" };
+      sim.telegraph = {
+        name: eArt.name,
+        icon: eArt.icon,
+        startsAt: sim.elapsed,
+        dur: 2.8,
+        firesAt: sim.elapsed + 2.8,
+      };
+      sim.nextTelegraphAt = sim.elapsed + 6.4;
+      sound?.play?.("alert");
+      addCallout(`⚠️ 敌将蓄力「${eArt.name}」! 伏兵可破招!`, 360, 56, "#ff7b6b", true);
+    } else if (sim.telegraph && sim.elapsed >= sim.telegraph.firesAt) {
+      const fired = sim.telegraph;
+      sim.telegraph = null;
+      const blocked = sim.elapsed < sim.ironWallUntil;
+      const dmg = Math.round(sim.pMaxTroops * (blocked ? 0.04 : 0.12));
       sim.pTroops = Math.max(0, sim.pTroops - dmg);
-      sim.pMorale = clamp(sim.pMorale - 6, 0, 100);
-      addBurst(290, 185, "#e05344", 16, 36);
-      addCallout(`⚔️ ${spec.enemySide.officerName}反扑 -${dmg}`, 285, 110, "#ff8b7a", false);
+      sim.pMorale = clamp(sim.pMorale - (blocked ? 2 : 14), 0, 100);
+      if (blocked) {
+        sim.counterCount += 1;
+        sim.eMorale = clamp(sim.eMorale - 10, 0, 100);
+        addBurst(290, 185, "#74c2f7", 24, 48);
+        addCallout(`🛡️ 铁壁完美化解「${fired.name}」!`, 310, 118, "#8fd4ff", true);
+      } else {
+        addBurst(290, 185, "#e05344", 24, 48);
+        addCallout(`${fired.icon} 敌将「${fired.name}」命中 -${dmg}`, 285, 110, "#ff8b7a", true);
+      }
     }
 
     for (const v of sim.vfx) {
@@ -704,44 +788,83 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
     sim.vfx = sim.vfx.filter((v) => v.age < v.dur);
 
     for (const c of sim.callouts) {
-      c.y -= 18 * sdt;
+      c.y -= 16 * sdt;
       c.age += sdt;
     }
     sim.callouts = sim.callouts.filter((c) => c.age < c.dur);
 
-    // Check victory/defeat or 22s decisive timeout
-    if (sim.eTroops <= 25 || sim.eMorale <= 0 || sim.pTroops <= 25 || sim.pMorale <= 0 || sim.elapsed >= 22) {
+    // Morale rout ends battle decisively even with remaining troops!
+    if (sim.eTroops <= 25 || sim.eMorale <= 14 || sim.pTroops <= 25 || sim.pMorale <= 14 || sim.elapsed >= 22) {
       finishBattle(false);
     }
   }
 
   function render() {
-    // Ink-wash ancient parchment battlefield ground
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, "#241f18");
-    grad.addColorStop(0.5, "#2f281f");
-    grad.addColorStop(1, "#211c16");
+    if (terrain === "river") {
+      grad.addColorStop(0, "#1d2626");
+      grad.addColorStop(0.5, "#1f343a");
+      grad.addColorStop(1, "#1c2524");
+    } else if (terrain === "pass") {
+      grad.addColorStop(0, "#231d17");
+      grad.addColorStop(0.5, "#2c241b");
+      grad.addColorStop(1, "#1f1914");
+    } else {
+      grad.addColorStop(0, "#241f18");
+      grad.addColorStop(0.5, "#2f281f");
+      grad.addColorStop(1, "#211c16");
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle topographical ink contour rings & forest flank zones
+    // Terrain-specific tactical geography
     ctx.save();
-    ctx.strokeStyle = "rgba(218, 192, 134, 0.08)";
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 6; i += 1) {
+    if (terrain === "pass") {
+      // Narrow mountain pass canyon cliffs (visually enforcing combat width!)
+      ctx.fillStyle = "rgba(18, 13, 10, 0.86)";
       ctx.beginPath();
-      ctx.ellipse(W * 0.5, H * 0.5, 95 + i * 54, 48 + i * 28, 0, 0, Math.PI * 2);
+      ctx.moveTo(0, 0); ctx.lineTo(W, 0); ctx.lineTo(W, 82);
+      ctx.quadraticCurveTo(W * 0.5, 112, 0, 82); ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, H); ctx.lineTo(W, H); ctx.lineTo(W, H - 82);
+      ctx.quadraticCurveTo(W * 0.5, H - 112, 0, H - 82); ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "rgba(218, 178, 106, 0.35)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 82); ctx.quadraticCurveTo(W * 0.5, 112, W, 82);
+      ctx.moveTo(0, H - 82); ctx.quadraticCurveTo(W * 0.5, H - 112, W, H - 82);
       ctx.stroke();
+    } else if (terrain === "river") {
+      // Flowing river crossing band down the center
+      ctx.fillStyle = "rgba(56, 128, 154, 0.34)";
+      ctx.fillRect(W * 0.42, 0, W * 0.16, H);
+      ctx.strokeStyle = "rgba(140, 212, 232, 0.32)";
+      ctx.lineWidth = 1.2;
+      for (let ry = 20; ry < H; ry += 32) {
+        const shift = (sim.elapsed * 22 + ry) % 24;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.44, ry + shift * 0.4);
+        ctx.lineTo(W * 0.56, ry + shift * 0.4);
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = "rgba(218, 192, 134, 0.08)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 5; i += 1) {
+        ctx.beginPath();
+        ctx.ellipse(W * 0.5, H * 0.5, 95 + i * 54, 48 + i * 28, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(66, 98, 72, 0.24)";
+      ctx.beginPath();
+      ctx.ellipse(360, 26, 175, 28, 0, 0, Math.PI * 2);
+      ctx.ellipse(360, H - 24, 175, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
-    // Top & bottom wooded ambush ridges
-    ctx.fillStyle = "rgba(66, 98, 72, 0.24)";
-    ctx.beginPath();
-    ctx.ellipse(360, 26, 175, 28, 0, 0, Math.PI * 2);
-    ctx.ellipse(360, H - 24, 175, 28, 0, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
 
-    // City battlements wall if Siege battle
     if (isSiege) {
       const wx = playerIsAttacker ? 535 : 185;
       const wallRatio = sim.wall / Math.max(1, sim.wallMax);
@@ -751,11 +874,6 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       ctx.strokeStyle = wallRatio > 0 ? "#d9c298" : "#ff6b4a";
       ctx.lineWidth = 2;
       ctx.strokeRect(wx - 12, 42, 24, H - 84);
-      // Battlement notches
-      ctx.fillStyle = "#1d1812";
-      for (let y = 52; y < H - 56; y += 26) {
-        ctx.fillRect(wx - 13, y, 6, 12);
-      }
       ctx.font = "700 11px sans-serif";
       ctx.fillStyle = "#f4dfb3";
       ctx.textAlign = "center";
@@ -763,18 +881,34 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       ctx.restore();
     }
 
-    // Iron wall aura
+    // Enemy Telegraph Danger Glow on Canvas
+    if (sim.telegraph) {
+      const pct = clamp((sim.elapsed - sim.telegraph.startsAt) / sim.telegraph.dur, 0, 1);
+      ctx.save();
+      ctx.fillStyle = `rgba(224, 68, 52, ${0.1 + pct * 0.14})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "rgba(24, 14, 12, 0.9)";
+      ctx.fillRect(W * 0.5 - 155, 10, 310, 24);
+      ctx.fillStyle = "#e85844";
+      ctx.fillRect(W * 0.5 - 153, 12, 306 * pct, 20);
+      ctx.font = "700 12px sans-serif";
+      ctx.fillStyle = "#fff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`⚠️ 敌将蓄力【${sim.telegraph.name}】· 点「伏兵破招」打断！`, W * 0.5, 22);
+      ctx.restore();
+    }
+
     if (sim.elapsed < sim.ironWallUntil) {
       ctx.save();
-      ctx.strokeStyle = "rgba(116, 194, 247, 0.72)";
+      ctx.strokeStyle = "rgba(116, 194, 247, 0.78)";
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(315, H / 2, 128, -Math.PI * 0.42, Math.PI * 0.42);
+      ctx.arc(315, H / 2, 124, -Math.PI * 0.42, Math.PI * 0.42);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Render animated regiment banners
     const pAliveFrac = sim.pTroops / sim.pMaxTroops;
     const eAliveFrac = sim.eTroops / sim.eMaxTroops;
     for (const sq of sim.squads) {
@@ -785,13 +919,11 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       const sy = sq.y + bob;
 
       ctx.save();
-      // Regiment block shadow
       ctx.fillStyle = "rgba(0,0,0,0.42)";
       ctx.beginPath();
       ctx.ellipse(sx, sy + 14, 20, 7, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Regiment shield tile
       ctx.fillStyle = sq.color;
       ctx.strokeStyle = sq.elite ? "#ffe074" : "rgba(255,244,218,0.85)";
       ctx.lineWidth = sq.elite ? 2.4 : 1.5;
@@ -805,7 +937,6 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       ctx.textBaseline = "middle";
       ctx.fillText(sq.icon, sx, sy - 1);
 
-      // Tiny squad strength bar
       ctx.fillStyle = "rgba(12,10,8,0.75)";
       ctx.fillRect(sx - 16, sy + 15, 32, 4);
       ctx.fillStyle = sq.side === "player" ? "#72df9c" : "#f07264";
@@ -813,7 +944,6 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       ctx.restore();
     }
 
-    // Arrows / projectiles
     for (const pr of sim.projectiles) {
       const x = pr.x + (pr.tx - pr.x) * pr.p;
       const y = pr.y + (pr.ty - pr.y) * pr.p - Math.sin(pr.p * Math.PI) * 34;
@@ -827,7 +957,6 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       ctx.restore();
     }
 
-    // Sparks / fire / ambush particles
     for (const v of sim.vfx) {
       const alpha = clamp(1 - v.age / v.dur, 0, 1);
       ctx.save();
@@ -839,12 +968,11 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       ctx.restore();
     }
 
-    // Dramatic calligraphy callouts
     for (const c of sim.callouts) {
       const alpha = clamp(1 - c.age / c.dur, 0, 1);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = c.big ? "800 18px 'Songti SC', serif" : "700 13px sans-serif";
+      ctx.font = c.big ? "800 17px 'Songti SC', serif" : "700 13px sans-serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#14100c";
       ctx.fillText(c.text, c.x + 1.5, c.y + 1.5);
@@ -874,6 +1002,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, onHudUpdate, on
       elapsed: Math.round(sim.elapsed),
       cooldowns: sim.cooldowns,
       nowMs: sim.elapsed * 1000,
+      telegraph: sim.telegraph,
       finished: sim.finished,
     });
     if (!sim.finished) {

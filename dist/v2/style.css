@@ -2308,6 +2308,7 @@ dialog.v2-tactical-dialog {
 .v7-tactical-canvas {
   width: 100%;
   aspect-ratio: 2 / 1;
+  max-height: 310px;
   display: block;
   border-radius: 10px;
   border: 1px solid rgba(224, 185, 102, 0.35);
@@ -2357,6 +2358,58 @@ dialog.v2-tactical-dialog {
 .v7-cmd-btn small {
   font-size: 0.65rem;
   color: var(--gold);
+}
+.v7-cmd-btn.counter-glow {
+  border-color: #7df5a8;
+  box-shadow: 0 0 0 2px rgba(125, 245, 168, 0.35), 0 0 14px rgba(125, 245, 168, 0.5);
+  background: linear-gradient(180deg, rgba(44, 88, 56, 0.94), rgba(24, 48, 32, 0.96));
+}
+
+/* 8.0 壮丁募兵练兵面板 & 会战战前布阵 */
+.v8-recruit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.36rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 9px;
+  background: rgba(24, 20, 14, 0.72);
+  border: 1px solid rgba(224, 185, 102, 0.22);
+}
+.v8-recruit-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.32rem;
+}
+.v8-recruit-actions .v2-btn {
+  padding: 0.32rem 0.18rem;
+  font-size: 0.69rem;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.v8-stance-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+.v8-stance-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.14rem;
+  padding: 0.42rem 0.35rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 25, 18, 0.85);
+  color: var(--ink);
+  cursor: pointer;
+}
+.v8-stance-btn strong { font-size: 0.78rem; }
+.v8-stance-btn small { font-size: 0.68rem; color: var(--ink-muted); }
+.v8-stance-btn.active {
+  border-color: var(--gold);
+  background: rgba(94, 68, 30, 0.52);
+  box-shadow: 0 0 0 1px rgba(226, 186, 98, 0.45);
 }
 
 @media (max-width: 900px) {

@@ -424,6 +424,7 @@ export function assignCityEliteUnit(world, state, cityKey, eliteId) {
   city.eliteUnit = unit.id;
   city.troopType = unit.baseType;
   city.morale = Math.max(city.morale || 80, unit.moraleFloor);
+  city.training = Math.max(city.training || 50, 76);
 
   const ev = {
     turn: next.turn,

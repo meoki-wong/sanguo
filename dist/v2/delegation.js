@@ -9,6 +9,9 @@ import {
   CITY_BUILDINGS_V4, buildingBuildDekads, buildingUpgradeCost, cityTierInfo,
   computeCourtBonuses, computeRegionalGovernorBonus, ensureV4State, upgradeCityBuilding,
 } from "./court.js";
+import {
+  RECRUIT_MODES_V8, blendTraining, cityManpowerStats, drillCityTroops, ensureV8State, trainingTierFor,
+} from "./warfare.js";
 
 export const CORPS_MISSIONS = {
   conquer_city: {
@@ -98,28 +101,36 @@ function relocateIdleOfficer(state, officerKey, destCityKey, { makeCommanderIfEm
 }
 
 /**
- * 预览城池立即征兵的数量、消耗与可行性
+ * 预览城池立即征兵的数量、壮丁消耗、训练度稀释与可行性（支持 regular 常规募兵 / emergency 紧急拉夫）
  */
-export function previewCityRecruit(state, cityKey, actorFaction = state?.player) {
+export function previewCityRecruit(state, cityKey, actorFaction = state?.player, { mode = "regular" } = {}) {
+  const mSpec = RECRUIT_MODES_V8[mode] || RECRUIT_MODES_V8.regular;
   const city = state?.cities?.[cityKey];
-  const goldCost = 22;
-  const grainCost = 16;
+  const goldCost = mSpec.goldCost;
+  const grainCost = mSpec.grainCost;
   if (!city || city.owner !== actorFaction) {
-    return { ok: false, reason: "仅可于己方城池征募新兵。", goldCost, grainCost, amount: 0, cap: 0 };
+    return { ok: false, reason: "仅可于己方城池征募新兵。", goldCost, grainCost, amount: 0, cap: 0, manpower: 0, newTraining: 50 };
   }
   const b = city.buildings || { farm: 1, market: 1, workshop: 0, academy: 0 };
   const tier = cityTierInfo(city);
   const cap = 2400 + tier.level * 480 + (b.farm || 0) * CITY_BUILDINGS_V4.farm.troopCapPerLv;
+  const mpStats = cityManpowerStats(state, city);
+  const curManpower = Number.isFinite(city.manpower) ? city.manpower : Math.round(mpStats.max * 0.72);
+  const curTraining = Number.isFinite(city.training) ? city.training : 50;
+
   if (state.sieges?.[cityKey]) {
-    return { ok: false, reason: "城池正遭敌军围困，无法开营募兵。", goldCost, grainCost, amount: 0, cap };
+    return { ok: false, reason: "城池正遭敌军围困，无法开营募兵。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
   }
   const missing = Math.max(0, cap - (city.troops || 0));
   if (missing <= 0) {
-    return { ok: false, reason: "本城兵力已达兵源上限（可扩建农垦提升上限）。", goldCost, grainCost, amount: 0, cap };
+    return { ok: false, reason: "本城兵力已达兵源上限（可扩建农垦提升上限）。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
+  }
+  if (curManpower < 80) {
+    return { ok: false, reason: "本城可征壮丁枯竭（<80），须先扩建「农垦田庄」或休养生息恢复人口。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
   }
   const order = Number.isFinite(city.publicOrder) ? city.publicOrder : 78;
-  if (order < 30) {
-    return { ok: false, reason: "本城治安过低（低于 30），强行征兵恐生民变。", goldCost, grainCost, amount: 0, cap };
+  if (order < (mode === "emergency" ? 20 : 30)) {
+    return { ok: false, reason: "本城治安过低，强行征兵恐生民变。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
   }
   const gov = city.governor ? state.officers?.[city.governor] : null;
   const govBonus = 1 + ((gov?.governance ?? 55) - 55) * 0.004;
@@ -127,39 +138,45 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player)
   const regGov = computeRegionalGovernorBonus(state, city);
   const rawAmt = Math.round(
     (340 + (b.workshop || 0) * 65 + (tier.level - 1) * 45)
-    * govBonus * court.recruitMult * regGov.recruitMult,
+    * mSpec.amountMult * govBonus * court.recruitMult * regGov.recruitMult,
   );
-  const amount = Math.min(missing, Math.max(80, rawAmt));
+  const amount = Math.min(missing, curManpower, Math.max(80, rawAmt));
+  const recruitTraining = clamp(mSpec.baseRecruitTraining + (b.workshop || 0) * (mode === "regular" ? 6 : 2), 12, 78);
+  const newTraining = blendTraining(city.troops || 0, curTraining, amount, recruitTraining);
   const fac = state.factions?.[actorFaction];
   if (!fac || fac.treasury < goldCost || fac.grain < grainCost) {
-    return { ok: false, reason: `募兵需国库 ${goldCost} 钱、军粮 ${grainCost} 石。`, goldCost, grainCost, amount, cap };
+    return { ok: false, reason: `${mSpec.name}需国库 ${goldCost} 钱、军粮 ${grainCost} 石。`, goldCost, grainCost, amount, cap, manpower: curManpower, newTraining };
   }
-  return { ok: true, reason: "", goldCost, grainCost, amount, cap };
+  return { ok: true, reason: "", mode: mSpec.id, goldCost, grainCost, orderDrop: mSpec.orderDrop, amount, cap, manpower: curManpower, recruitTraining, newTraining };
 }
 
 /**
- * 城池直接耗费钱粮立即募兵
+ * 城池直接耗费壮丁与钱粮立即募兵（常规募兵保训练 / 紧急拉夫爆兵稀释训练与治安）
  */
-export function recruitCityTroops(world, state, cityKey, { actorFaction = state.player, silent = false } = {}) {
-  const next = ensureV4State(structuredClone(state));
-  const prev = previewCityRecruit(next, cityKey, actorFaction);
+export function recruitCityTroops(world, state, cityKey, { actorFaction = state.player, silent = false, mode = "regular" } = {}) {
+  const next = ensureV8State(structuredClone(state));
+  const prev = previewCityRecruit(next, cityKey, actorFaction, { mode });
   if (!prev.ok) throw new Error(prev.reason);
 
   const city = next.cities[cityKey];
   const fac = next.factions[actorFaction];
+  const mSpec = RECRUIT_MODES_V8[mode] || RECRUIT_MODES_V8.regular;
   fac.treasury -= prev.goldCost;
   fac.grain -= prev.grainCost;
+  city.training = prev.newTraining;
   city.troops += prev.amount;
-  city.publicOrder = clamp((Number.isFinite(city.publicOrder) ? city.publicOrder : 78) - 3, 0, 100);
+  city.manpower = Math.max(0, (city.manpower ?? prev.manpower) - prev.amount);
+  city.publicOrder = clamp((Number.isFinite(city.publicOrder) ? city.publicOrder : 78) - (prev.orderDrop ?? 3), 0, 100);
 
   if (!silent && actorFaction === next.player) {
+    const trTier = trainingTierFor(city.training);
     const ev = {
       turn: next.turn,
       kind: "order",
       faction: actorFaction,
       city: cityKey,
       pos: cityByKey(world, cityKey)?.position,
-      text: `⚔️ 地方征兵：「${cityNameV2(world, cityKey)}」募得新兵 +${prev.amount.toLocaleString()} 人（耗 ${prev.goldCost}钱/${prev.grainCost}粮，治安 -3）。`,
+      text: `${mSpec.icon} ${mSpec.name}：「${cityNameV2(world, cityKey)}」征壮丁 +${prev.amount.toLocaleString()} 人（训练度 ${city.training}·${trTier.name}，治安 -${prev.orderDrop}）。`,
     };
     next.events = [...(next.events || []), ev].slice(-80);
     next.lastTurnEvents = [ev];
@@ -720,6 +737,8 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
     formation,
   });
   army.eliteUnit = fromCity.eliteUnit || null;
+  army.training = Number.isFinite(fromCity.training) ? fromCity.training : 52;
+  army.fatigue = 0;
   off.armyId = army.id;
   if (deputy) deputy.armyId = army.id;
   state.armies.push(army);
@@ -821,7 +840,9 @@ export function runPlayerCorpsDekad(world, state, events = []) {
         if (recPrev.ok) {
           fac.treasury -= recPrev.goldCost;
           fac.grain -= recPrev.grainCost;
+          lowCity.training = recPrev.newTraining;
           lowCity.troops += recPrev.amount;
+          lowCity.manpower = Math.max(0, (lowCity.manpower ?? recPrev.manpower) - recPrev.amount);
           lowCity.publicOrder = clamp((Number.isFinite(lowCity.publicOrder) ? lowCity.publicOrder : 78) - 2, 0, 100);
         }
       }
@@ -1146,8 +1167,8 @@ export function runRegionalGovernorsMonthly(world, state, events = []) {
 
     // Gentle policy alignment for cities left on balanced
     for (const c of regionCities) {
-      if (c.policy === "balanced" && directive === "develop") c.policy = "economy";
-      else if (c.policy === "balanced" && directive === "recruit") c.policy = "recruit";
+      if (c.policy === "balanced" && directive === "develop") c.policy = "commerce";
+      else if (c.policy === "balanced" && directive === "recruit") c.policy = "barracks";
     }
 
     // 1. Auto-start 1 building construction in the region above budget reserve
@@ -1217,6 +1238,23 @@ export function runRegionalGovernorsMonthly(world, state, events = []) {
           });
         } catch {
           // Ignore recruit error
+        }
+      }
+    }
+
+    // 3. Auto-drill low-training cities when directive is recruit/balanced
+    if ((directive === "recruit" || directive === "balanced") && fac.treasury >= reserve + 24 && fac.grain >= 45) {
+      const drillPick = regionCities
+        .filter((c) => !state.sieges?.[c.key] && c.troops >= 700 && (c.training ?? 50) < (directive === "recruit" ? 76 : 62))
+        .sort((a, b) => (a.training ?? 50) - (b.training ?? 50))[0];
+      if (drillPick) {
+        try {
+          const drNext = drillCityTroops(world, state, drillPick.key, { actorFaction: player, silent: true });
+          state.cities[drillPick.key] = drNext.cities[drillPick.key];
+          fac.treasury = drNext.factions[player].treasury;
+          fac.grain = drNext.factions[player].grain;
+        } catch {
+          // Ignore drill error
         }
       }
     }

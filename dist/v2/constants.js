@@ -143,38 +143,40 @@ export function troopCounterEffect(attType = "infantry", defType = "infantry", t
   let relation = "neutral";
 
   if (att.counters && att.counters === def.id) {
-    const bonus = att.id === "cavalry" ? 0.22 : 0.2;
+    const bonus = att.id === "cavalry" ? 0.36 : 0.32;
     mult *= 1 + bonus;
     relation = "counter";
-    tags.push(`${att.name}克${def.name} +${Math.round(bonus * 100)}%`);
+    tags.push(`${att.name}强克${def.name} +${Math.round(bonus * 100)}%`);
   } else if (att.counteredBy && att.counteredBy === def.id) {
-    mult *= 0.84;
+    mult *= 0.76;
     relation = "countered";
-    tags.push(`遭${def.name}克制 -16%`);
+    tags.push(`遭${def.name}克制 -24%`);
   }
 
   if (terrain === "river") {
     if (att.id === "navy") {
-      const rBonus = 0.28 + ((weather?.riverMult ?? 1) - 1) * 0.5;
+      const rBonus = 0.42 + ((weather?.riverMult ?? 1) - 1) * 0.6;
       mult *= 1 + rBonus;
       relation = relation === "countered" ? relation : "terrain";
-      tags.push(`水师渡江 +${Math.round(rBonus * 100)}%`);
+      tags.push(`水师制江 +${Math.round(rBonus * 100)}%`);
     } else if (def.id === "navy") {
-      mult *= 0.82;
+      mult *= 0.72;
       relation = "countered";
-      tags.push("陆军涉江受阻 -18%");
+      tags.push("旱军涉江受制 -28%");
     } else if ((weather?.landRiverMult ?? 1) < 1) {
       mult *= weather.landRiverMult;
       tags.push(`${weather.name}渡河衰减`);
     }
   } else if (terrain === "pass") {
     if (att.passBonus) {
-      mult *= 1 + att.passBonus;
-      tags.push(att.passBonus > 0 ? `关隘利${att.name}` : `关隘阻${att.name}`);
+      const pBoost = att.passBonus * 1.45;
+      mult *= 1 + pBoost;
+      tags.push(pBoost > 0 ? `险关利${att.name} +${Math.round(pBoost * 100)}%` : `险关阻${att.name} ${Math.round(pBoost * 100)}%`);
     }
   } else if (terrain === "plain" && att.plainBonus) {
-    mult *= 1 + att.plainBonus;
-    if (att.plainBonus > 0) tags.push(`平原驰突 +${Math.round(att.plainBonus * 100)}%`);
+    const plBoost = att.plainBonus * 1.35;
+    mult *= 1 + plBoost;
+    if (plBoost > 0) tags.push(`平野驰突 +${Math.round(plBoost * 100)}%`);
   }
 
   if (att.id === "archer" && weather && weather.archerMult < 1) {
@@ -183,7 +185,7 @@ export function troopCounterEffect(attType = "infantry", defType = "infantry", t
   }
 
   return {
-    mult: Math.max(0.62, Math.min(1.55, Number(mult.toFixed(3)))),
+    mult: Math.max(0.55, Math.min(1.78, Number(mult.toFixed(3)))),
     label: tags.join(" · "),
     relation,
   };
@@ -819,11 +821,15 @@ export function forecastDispatch(world, state, { from, to, troops, troopType, of
 export function createArmyRecord(world, state, {
   faction, from, route, officerKey = null, deputyKey = null, escortName = null, corpsId = null,
   troops, troopType, stance, siegeStance = "storm", formation = "heyi", delayDekads = 0,
+  training = null, fatigue = 0,
 }) {
   const id = `army-${state.nextArmySeq++}`;
   const to = route[1];
   const resolvedForm = FORMATIONS_V2[formation] ? formation : "heyi";
   const reqDekads = edgeDekadsRequired(world, from, to, troopType, state.weather, officerKey ? state.officers[officerKey] : null, resolvedForm);
+  const srcCity = state.cities?.[from];
+  const resolvedTraining = Number.isFinite(training) ? clamp(Math.round(training), 0, 100) : (Number.isFinite(srcCity?.training) ? srcCity.training : 52);
+  const resolvedFatigue = Number.isFinite(fatigue) ? clamp(Math.round(fatigue), 0, 100) : 0;
   return {
     id,
     faction,
@@ -835,6 +841,8 @@ export function createArmyRecord(world, state, {
     troops,
     maxTroops: troops,
     troopType,
+    training: resolvedTraining,
+    fatigue: resolvedFatigue,
     morale: clamp(state.factions[faction]?.morale ?? 80, 50, 100),
     grain: Math.max(8, Math.ceil(troops / 180) * 3),
     route,

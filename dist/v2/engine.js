@@ -76,6 +76,11 @@ import {
 import {
   HERO_PORTRAIT_FILES, heroPortraitUrl, renderFactionCrestHtml, renderOfficerAvatarHtml,
 } from "./portraits.js";
+import {
+  COMBAT_WIDTH_V8, RECRUIT_MODES_V8, TACTICAL_STANCES_V8, TRAINING_TIERS_V8, blendTraining,
+  cityManpowerStats, drillCityTroops, effectiveEngagedTroops, ensureV8State, fatigueEffectFor,
+  tacticalStanceBonus, tickCityManpowerAndTrainingMonthly, trainingTierFor,
+} from "./warfare.js";
 
 export {
   MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE, activeTreaty, armyWorldPosition,
@@ -145,6 +150,11 @@ export {
 export {
   HERO_PORTRAIT_FILES, heroPortraitUrl, renderFactionCrestHtml, renderOfficerAvatarHtml,
 } from "./portraits.js";
+export {
+  COMBAT_WIDTH_V8, RECRUIT_MODES_V8, TACTICAL_STANCES_V8, TRAINING_TIERS_V8, blendTraining,
+  cityManpowerStats, drillCityTroops, effectiveEngagedTroops, ensureV8State, fatigueEffectFor,
+  tacticalStanceBonus, tickCityManpowerAndTrainingMonthly, trainingTierFor,
+} from "./warfare.js";
 
 export const V2_VERSION = 2;
 
@@ -363,7 +373,7 @@ export function createGameV2(world, year, playerFaction, { difficulty = "standar
     outcome: "ongoing",
   };
   state.sealFaction = initialSealFaction(state, year);
-  ensureV7State(state);
+  ensureV8State(state);
   initTreasuresV6(state);
   initCampaignMissions(world, state);
   spawnWanderingHeroes(world, state, []);
@@ -444,6 +454,8 @@ export function dispatchArmy(world, state, { from, to, officer, deputy = null, f
   });
   army.specialtyTag = specTag;
   army.eliteUnit = fromCity.eliteUnit || null;
+  army.training = Number.isFinite(fromCity.training) ? fromCity.training : 52;
+  army.fatigue = 0;
   offObj.armyId = army.id;
   if (depObj) depObj.armyId = army.id;
   next.armies.push(army);
@@ -897,22 +909,23 @@ function officerPowerMult(state, off, isSiege = false, isDef = false, terrain = 
   const doc = factionDoctrineFor(off.faction);
   const cmdEff = off.command + tb.command;
   const mightEff = off.might + tb.might;
-  let m = 1 + (cmdEff - 65) * 0.0045 + (mightEff - 65) * 0.0022;
-  if (off.traits.includes("charisma")) m *= 1.07;
-  if (off.traits.includes("fire") && (state.weather?.fireMult ?? 1) >= 1) m *= 1.1;
-  if (off.traits.includes("cavalry") && terrain === "plain") m *= 1.08;
-  if (off.traits.includes("navy") && terrain === "river") m *= 1.16;
-  if (isDef && off.traits.includes("fortress")) m *= 1.14;
-  if (off.awakenedTitle === "vanguard" && !isDef) m *= 1.1;
-  if (off.awakenedTitle === "bulwark" && isDef) m *= 1.12;
-  if (off.awakenedTitle === "grand_marshal") m *= 1.14;
-  if (isSiege && off.awakenedTitle === "conqueror") m *= 1.12;
+  const intEff = (off.intellect ?? off.governance ?? 65) + (tb.governance || 0);
+  let m = 1 + (cmdEff - 65) * 0.0095 + (mightEff - 65) * 0.0038 + ((terrain === "pass" || terrain === "river") ? (intEff - 65) * 0.004 : 0);
+  if (off.traits.includes("charisma")) m *= 1.09;
+  if (off.traits.includes("fire") && (state.weather?.fireMult ?? 1) >= 1) m *= 1.14;
+  if (off.traits.includes("cavalry") && terrain === "plain") m *= 1.12;
+  if (off.traits.includes("navy") && terrain === "river") m *= 1.24;
+  if (isDef && off.traits.includes("fortress")) m *= 1.2;
+  if (off.awakenedTitle === "vanguard" && !isDef) m *= 1.14;
+  if (off.awakenedTitle === "bulwark" && isDef) m *= 1.16;
+  if (off.awakenedTitle === "grand_marshal") m *= 1.18;
+  if (isSiege && off.awakenedTitle === "conqueror") m *= 1.16;
   if (doc.id === "wu" && (terrain === "river" || off.traits.includes("navy"))) {
-    m *= (state.navalBuffUntil || 0) >= state.turn ? 1.24 : 1.15;
+    m *= (state.navalBuffUntil || 0) >= state.turn ? 1.28 : 1.18;
   }
-  if (doc.id === "cavalry" && off.traits.includes("cavalry")) m *= 1.14;
+  if (doc.id === "cavalry" && off.traits.includes("cavalry")) m *= 1.18;
   m *= sat.combatMult;
-  return clamp(m, 0.72, 1.85);
+  return clamp(m, 0.65, 2.25);
 }
 
 function releaseArmyOfficers(state, army, preferredCityKey = null) {
@@ -1006,15 +1019,22 @@ function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } =
     * (b.eliteUnit && ELITE_UNITS_V7[b.eliteUnit] ? ELITE_UNITS_V7[b.eliteUnit].atkMult : 1)
     * (1 + Math.min(0.25, (state.cities[b.depot || b.from]?.buildings?.workshop || 0) * 0.05));
 
-  const powA = Math.max(1, a.troops) * cAB.mult * officerPowerMult(state, offA, false, false, terrain)
-    * depMultA * formA.atkMult * bondA.atkMult * wfMultA * specMultA * decMultA * flankMultA * courtMultA
-    * (0.72 + a.morale * 0.004) * (a.supplyCut ? 0.72 : 1)
-    * (a.troopType === "siege" ? 0.82 : 1)
+  const widthA = effectiveEngagedTroops(a.troops, terrain, a.troopType, false);
+  const widthB = effectiveEngagedTroops(b.troops, terrain, b.troopType, true);
+  const trA = trainingTierFor(a.training ?? 52);
+  const trB = trainingTierFor(b.training ?? 52);
+  const fatA = fatigueEffectFor(a.fatigue ?? 0);
+  const fatB = fatigueEffectFor(b.fatigue ?? 0);
+
+  const powA = Math.max(1, widthA.effective) * cAB.mult * officerPowerMult(state, offA, false, false, terrain)
+    * trA.mult * fatA.mult * depMultA * formA.atkMult * bondA.atkMult * wfMultA * specMultA * decMultA * flankMultA * courtMultA
+    * (0.68 + a.morale * 0.0045) * (a.supplyCut ? 0.68 : 1)
+    * (a.troopType === "siege" ? 0.78 : 1)
     * (a.faction !== state.player ? DIFFICULTY_MODES[state.difficulty || "standard"].aiAtkMult : 1);
-  const powB = Math.max(1, b.troops) * cBA.mult * officerPowerMult(state, offB, false, false, terrain)
-    * depMultB * formB.atkMult * bondB.atkMult * wfMultB * specMultB * decMultB * flankMultB * courtMultB
-    * (0.72 + b.morale * 0.004) * (b.supplyCut ? 0.72 : 1)
-    * (b.troopType === "siege" ? 0.82 : 1)
+  const powB = Math.max(1, widthB.effective) * cBA.mult * officerPowerMult(state, offB, false, false, terrain)
+    * trB.mult * fatB.mult * depMultB * formB.atkMult * bondB.atkMult * wfMultB * specMultB * decMultB * flankMultB * courtMultB
+    * (0.68 + b.morale * 0.0045) * (b.supplyCut ? 0.68 : 1)
+    * (b.troopType === "siege" ? 0.78 : 1)
     * (b.faction !== state.player ? DIFFICULTY_MODES[state.difficulty || "standard"].aiAtkMult : 1);
 
   const ratioAB = powA / Math.max(1, powB);
@@ -1025,31 +1045,66 @@ function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } =
   const loseBond = aWins ? bondB : bondA;
   const winForm = aWins ? formA : formB;
   const loseForm = aWins ? formB : formA;
+  const winTr = aWins ? trA : trB;
+  const loseTr = aWins ? trB : trA;
+  const loseFat = aWins ? fatB : fatA;
+  const winCounter = aWins ? cAB : cBA;
+  const winFlank = aWins ? hasFlankA : hasFlankB;
   const winPow = aWins ? powA : powB;
   const losePow = aWins ? powB : powA;
-  const dom = clamp(winPow / Math.max(1, losePow), 1, 3.2);
+  const dom = clamp(winPow / Math.max(1, losePow), 1, 3.6);
 
   const nextRound = Math.max(a.engageRounds || 0, b.engageRounds || 0) + 1;
-  const roundPreScale = allowEngage && dom < 2.2 && nextRound <= 2 && a.stance !== "retreat" && b.stance !== "retreat" ? 0.64 : 1;
+  const roundPreScale = allowEngage && dom < 2.0 && nextRound <= 2 && a.stance !== "retreat" && b.stance !== "retreat" ? 0.64 : 1;
 
-  const rawWinLoss = Math.round(winner.troops * (0.12 + 0.14 / dom) * roundPreScale * (TROOP_TYPES[winner.troopType]?.lossMult ?? 1) * winBond.lossMult * (winForm.lossMult / Math.sqrt(winForm.defMult)));
-  const rawLoseLoss = Math.round(loser.troops * clamp(0.24 * dom, 0.24, 0.65) * roundPreScale * (TROOP_TYPES[loser.troopType]?.lossMult ?? 1) * loseBond.lossMult * (loseForm.lossMult / Math.sqrt(loseForm.defMult)));
+  // Casualties scale off EFFECTIVE engaged frontage + quality dominance (veterans crush militia!)
+  const winEngaged = aWins ? widthA.effective : widthB.effective;
+  const loseEngaged = aWins ? widthB.effective : widthA.effective;
+  const rawWinLoss = Math.round(winEngaged * (0.11 + 0.13 / dom) * roundPreScale * (TROOP_TYPES[winner.troopType]?.lossMult ?? 1) * winBond.lossMult * (winForm.lossMult / Math.sqrt(winForm.defMult)));
+  const rawLoseLoss = Math.round(loseEngaged * clamp(0.24 * dom, 0.24, 0.68) * roundPreScale * (TROOP_TYPES[loser.troopType]?.lossMult ?? 1) * loseBond.lossMult * (loseForm.lossMult / Math.sqrt(loseForm.defMult)));
 
   const winLoss = Math.min(winner.troops, clamp(rawWinLoss, 25, Math.max(25, winner.troops - 120)));
-  const loseLoss = Math.min(loser.troops, clamp(rawLoseLoss, 40, loser.troops));
+  let loseLoss = Math.min(loser.troops, clamp(rawLoseLoss, 40, loser.troops));
+
+  // Real Morale Shock: tactical counter, flanking, training gap, fatigue & supply cut shatter morale!
+  const shockBase = (roundPreScale < 1 ? 14 : 22) * Math.min(1.8, dom)
+    + (winCounter.relation === "counter" || winCounter.relation === "terrain" ? 10 : 0)
+    + (winFlank ? 14 : 0)
+    + (winTr.value - loseTr.value >= 20 ? 12 : 0)
+    + (loser.supplyCut ? 16 : 0);
+  const moraleDrop = Math.round((shockBase * loseFat.moralePenalty) / Math.max(0.7, loseTr.moraleResist));
 
   winner.troops -= winLoss;
   loser.troops -= loseLoss;
-  winner.morale = clamp(winner.morale + (roundPreScale < 1 ? 3 : 7), 20, 100);
-  loser.morale = clamp(loser.morale - (roundPreScale < 1 ? 10 : 18), 10, 100);
+  winner.morale = clamp(winner.morale + (roundPreScale < 1 ? 4 : 8), 20, 100);
+  loser.morale = clamp(loser.morale - moraleDrop, 4, 100);
+
+  // Morale Rout Victory: shattering enemy morale triggers catastrophic rout even if enemy outnumbered us!
+  const moraleRouted = loser.morale <= 22 && loser.troops >= 180;
+  let routPursuitLoss = 0;
+  if (moraleRouted) {
+    routPursuitLoss = Math.min(loser.troops - 120, Math.round(loser.troops * (winner.troopType === "cavalry" ? 0.3 : 0.2)));
+    if (routPursuitLoss > 0) {
+      loser.troops -= routPursuitLoss;
+      loseLoss += routPursuitLoss;
+    }
+    loser.grain = Math.max(0, (loser.grain || 0) - 4);
+  }
+
+  // Post-battle combat veterancy & battle fatigue
+  winner.training = clamp((winner.training ?? 52) + (moraleRouted ? 8 : 5), 0, 100);
+  loser.training = clamp((loser.training ?? 52) + 2, 0, 100);
+  winner.fatigue = clamp((winner.fatigue ?? 0) + 12, 0, 100);
+  loser.fatigue = clamp((loser.fatigue ?? 0) + 20, 0, 100);
 
   const canLockOngoing = allowEngage
+    && !moraleRouted
     && a.stance !== "retreat"
     && b.stance !== "retreat"
     && winner.troops >= 220
     && loser.troops >= 220
     && loser.morale > 24
-    && dom < 2.2
+    && dom < 2.0
     && nextRound <= 2;
 
   const posA = armyWorldPosition(world, a);
@@ -1057,33 +1112,38 @@ function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } =
   const pos = [(posA[0] + posB[0]) / 2, (posA[1] + posB[1]) / 2];
   const winName = aWins ? nameA : nameB;
   const loseName = aWins ? nameB : nameA;
-  if (winner.officer) awardMerit(state, winner.officer, { merit: canLockOngoing ? 18 : 35, win: !canLockOngoing }, events);
-  if (winner.deputy) awardMerit(state, winner.deputy, { merit: canLockOngoing ? 10 : 18, win: !canLockOngoing }, events);
+  if (winner.officer) awardMerit(state, winner.officer, { merit: canLockOngoing ? 18 : 38, win: !canLockOngoing }, events);
+  if (winner.deputy) awardMerit(state, winner.deputy, { merit: canLockOngoing ? 10 : 20, win: !canLockOngoing }, events);
 
   const counterHint = cAB.relation === "counter" ? `（${cAB.label}）`
     : cBA.relation === "counter" ? `（${cBA.label}）` : "";
-  const flankNote = (aWins ? hasFlankA : hasFlankB) ? " · 友军夹击" : "";
+  const flankNote = winFlank ? " · 友军夹击" : "";
+  const routNote = moraleRouted ? " · 💥敌军士气崩盘炸营溃逃" : "";
   const locStr = `${cityNameV2(world, a.from)}—${cityNameV2(world, a.to)}`;
 
   const reportPayload = {
     kind: canLockOngoing ? "engaged" : "field",
-    title: `${winName} ${canLockOngoing ? `阵前绞杀(第${nextRound}合)` : "野战击溃"} ${loseName}`,
+    title: `${winName} ${canLockOngoing ? `阵前绞杀(第${nextRound}合)` : moraleRouted ? "以奇击溃(士气炸营)" : "野战击溃"} ${loseName}`,
     location: locStr,
     locationKey: a.to,
     winnerFaction: winner.faction,
-    attacker: { faction: a.faction, officer: nameA, troops: a.troops + (a === winner ? winLoss : loseLoss), form: formA.name },
-    defender: { faction: b.faction, officer: nameB, troops: b.troops + (b === winner ? winLoss : loseLoss), form: formB.name },
+    attacker: { faction: a.faction, officer: nameA, troops: a.troops + (a === winner ? winLoss : loseLoss), form: `${formA.name} · ${trA.name}` },
+    defender: { faction: b.faction, officer: nameB, troops: b.troops + (b === winner ? winLoss : loseLoss), form: `${formB.name} · ${trB.name}` },
     factors: [
+      (widthA.crowded || widthB.crowded) ? `${COMBAT_WIDTH_V8[terrain]?.name || "地形"}展开受限（前排宽度 ${Math.min(widthA.width, widthB.width)}）` : null,
+      winTr.value - loseTr.value >= 15 ? `${winTr.icon}${winTr.name}(${winTr.value}) 压制 ${loseTr.name}(${loseTr.value})` : null,
+      loseFat.fatigue >= 45 ? `敌军${loseFat.label}(疲惫${loseFat.fatigue})` : null,
+      moraleRouted ? `💥 敌军士气崩盘(${loser.morale})炸营溃逃，追杀再折 ${routPursuitLoss.toLocaleString()} 人` : null,
       cAB.label || cBA.label || null,
-      `${winForm.name}克制${loseForm.name}`,
+      `${winForm.name}对阵${loseForm.name}`,
       winBond.labels?.length ? `羁绊：${winBond.labels.join("、")}` : null,
-      (aWins ? hasFlankA : hasFlankB) ? "友军同道夹击 +18%" : null,
+      winFlank ? "友军同道夹击 +18%" : null,
       (aWins ? decMultA : decMultB) > 1 ? "国策军械增益" : null,
-      loser.supplyCut ? "敌军粮道断绝 -28%" : null,
+      loser.supplyCut ? "敌军粮道断绝 -32%" : null,
     ].filter(Boolean),
     losses: { winner: winLoss, loser: loseLoss },
     artTriggered,
-    shattered: !canLockOngoing && loser.troops < 180,
+    shattered: !canLockOngoing && (loser.troops < 180 || moraleRouted),
   };
   const br = recordBattleReport(state, reportPayload);
 
@@ -1152,8 +1212,8 @@ function resolveFieldBattle(world, state, a, b, events, { allowEngage = true } =
     city: a.to,
     winnerLoss: winLoss,
     loserLoss: loseLoss,
-    shattered: loser.troops < 180,
-    text: `野战交锋！${winName}击溃${loseName}${counterHint}${flankNote}，毙敌 ${loseLoss.toLocaleString()}、自损 ${winLoss.toLocaleString()}。`,
+    shattered: loser.troops < 180 || moraleRouted,
+    text: `野战交锋！${winName}击溃${loseName}${counterHint}${flankNote}${routNote}，毙敌 ${loseLoss.toLocaleString()}、自损 ${winLoss.toLocaleString()}。`,
   });
 
   if (loser.troops < 180) {
@@ -1407,12 +1467,18 @@ function resolveSieges(world, state, events) {
       const counter = troopCounterEffect(a.troopType, city.troopType, "plain", state.weather);
       const arsenalBonus = a.specialtyTag === "arsenal" && a.troopType === "siege" ? 1.15 : 1;
       const thunderMult = hasDecree(state, a.faction, "thunder_siege") ? 1 + (NATIONAL_DECREES_V2.thunder_siege.siegeMult ?? 0.22) : 1;
-      const pow = a.troops * counter.mult * officerPowerMult(state, offObj, true, false, "plain")
-        * depMult * attBond.atkMult * (0.72 + a.morale * 0.0038) * (a.supplyCut ? 0.72 : 1) * encircleBonus
+      const attTr = trainingTierFor(a.training ?? 52);
+      const attFat = fatigueEffectFor(a.fatigue ?? 0);
+      const siegeFront = city.wall > city.wallMax * 0.35 && a.troopType !== "siege"
+        ? effectiveEngagedTroops(a.troops, "pass", a.troopType, false).effective
+        : a.troops;
+      const pow = siegeFront * counter.mult * officerPowerMult(state, offObj, true, false, "plain")
+        * attTr.mult * attFat.mult * depMult * attBond.atkMult * (0.72 + a.morale * 0.0038) * (a.supplyCut ? 0.7 : 1) * encircleBonus
         * computeCourtBonuses(state, a.faction).combatMult
         * computeReformBonuses(state, a.faction).combatMult
         * (a.eliteUnit && ELITE_UNITS_V7[a.eliteUnit] ? ELITE_UNITS_V7[a.eliteUnit].atkMult : 1)
         * (a.faction !== state.player ? DIFFICULTY_MODES[state.difficulty || "standard"].aiAtkMult : 1);
+      a.fatigue = clamp((a.fatigue ?? 0) + (a.siegeStance === "storm" ? 10 : 4), 0, 100);
 
       weightedAttPow += pow;
       const eliteSiegeMult = a.eliteUnit && ELITE_UNITS_V7[a.eliteUnit] ? ELITE_UNITS_V7[a.eliteUnit].siegeMult : 1;
@@ -1430,7 +1496,8 @@ function resolveSieges(world, state, events) {
     const wallRatioBonus = 1 + (city.wall / Math.max(1, city.wallMax)) * 0.45 + (TROOP_TYPES[city.troopType]?.wallDefBonus ?? 0);
     const workshopDefMult = 1 + (city.buildings?.workshop || 0) * CITY_BUILDINGS_V4.workshop.combatBonusPerLv;
     const courtDefMult = computeCourtBonuses(state, city.owner).combatMult;
-    const defPow = Math.max(200, city.troops * wallRatioBonus * workshopDefMult * courtDefMult * officerPowerMult(state, defCmd, false, true, "plain") * defBond.defMult * (0.72 + city.morale * 0.0035));
+    const defTr = trainingTierFor(city.training ?? 50);
+    const defPow = Math.max(200, city.troops * defTr.mult * wallRatioBonus * workshopDefMult * courtDefMult * officerPowerMult(state, defCmd, false, true, "plain") * defBond.defMult * (0.72 + city.morale * 0.0035));
 
     // Calculate wall, food, morale, and troop attrition for ONE dekad
     const ironWallMitigation = hasDecree(state, city.owner, "iron_walls") ? (NATIONAL_DECREES_V2.iron_walls.wallMitigation ?? 0.88) : 1;
@@ -1515,9 +1582,15 @@ function applyMonthlyGovernance(world, state, events) {
 
       const cap = 2400 + tier.level * 480 + (b.farm || 0) * CITY_BUILDINGS_V4.farm.troopCapPerLv + (refB.troopCapFlat || 0);
       const workshopRecMult = 1 + (b.workshop || 0) * CITY_BUILDINGS_V4.workshop.recruitPerLv;
-      if (city.troops < cap) {
-        const rec = Math.round(92 * pol.recruitRate * govBonus * workshopRecMult * court.recruitMult * regGov.recruitMult * standingMult * (refB.recruitMult || 1));
-        city.troops = Math.min(cap, city.troops + rec);
+      tickCityManpowerAndTrainingMonthly(state, city);
+      if (city.troops < cap && (city.manpower ?? 500) > 60) {
+        const rawRec = Math.round(92 * pol.recruitRate * govBonus * workshopRecMult * court.recruitMult * regGov.recruitMult * standingMult * (refB.recruitMult || 1));
+        const rec = Math.min(cap - city.troops, Math.max(0, Math.round((city.manpower ?? rawRec) * 0.5)), rawRec);
+        if (rec > 0) {
+          city.training = blendTraining(city.troops, city.training ?? 50, rec, 42 + (b.workshop || 0) * 5);
+          city.troops = Math.min(cap, city.troops + rec);
+          city.manpower = Math.max(0, (city.manpower ?? rec) - rec);
+        }
       }
       city.wall = Math.min(city.wallMax, city.wall + Math.round(pol.wallRepair * ironWallRepairMult));
       city.foodReserve = Math.min(100, city.foodReserve + pol.foodRefill + (b.farm || 0) * CITY_BUILDINGS_V4.farm.foodRefillPerLv);
@@ -1757,7 +1830,7 @@ export function checkOutcome(state) {
  */
 export function advanceDekad(world, state, { skipAi = false, skipCorps = false, allowTacticalPrompt = false } = {}) {
   if (state.outcome !== "ongoing") return state;
-  let next = ensureV7State(ensurePhase2State(structuredClone(state)));
+  let next = ensureV8State(ensurePhase2State(structuredClone(state)));
   for (const ck of Object.keys(next.cities || {})) {
     if (!next.cities[ck].region) {
       next.cities[ck].region = cityByKey(world, ck)?.region || "中原与淮北";
@@ -1844,6 +1917,10 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
       const req = edgeDekadsRequired(world, a.from, a.to, a.troopType, next.weather, a.officer ? next.officers[a.officer] : null, a.formation || "heyi");
       a.edgeDekads = req;
       a.progress = Math.min(1, a.progress + 1 / req);
+      const inOwnLand = canTransitCity(next, a.faction, a.to);
+      if (a.supplyCut) a.fatigue = clamp((a.fatigue ?? 0) + 18, 0, 100);
+      else if (inOwnLand) a.fatigue = clamp((a.fatigue ?? 0) - 16, 0, 100);
+      else a.fatigue = clamp((a.fatigue ?? 0) + 8, 0, 100);
     }
     resolveFortsOnMove(world, next, a, events);
     if (a.troops <= 0) {
@@ -1936,6 +2013,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
         }
       }
       if (a.troops > 0 && dest.owner === a.faction) {
+        dest.training = blendTraining(dest.troops, dest.training ?? 50, a.troops, a.training ?? 52);
         dest.troops += a.troops;
         const off = a.officer ? next.officers[a.officer] : null;
         releaseArmyOfficers(next, a, arrivedNode);
@@ -2241,7 +2319,7 @@ export function deserializeStateV2(world, raw) {
   if (!parsed.factions[parsed.player]) {
     throw new Error("存档玩家势力无效。");
   }
-  const restored = ensureV7State(ensurePhase2State(parsed));
+  const restored = ensureV8State(ensurePhase2State(parsed));
   for (const ck of Object.keys(restored.cities || {})) {
     if (!restored.cities[ck].region) {
       restored.cities[ck].region = cityByKey(world, ck)?.region || "中原与淮北";
