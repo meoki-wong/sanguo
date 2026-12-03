@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#161410">
-  <meta name="description" content="经略三国 8.0 — 兵法经世大重制：壮丁兵源与精锐练兵、地形战场宽度、士气炸营溃败、战前布阵破招会战、名将水墨立绘与四脉变法谍网">
-  <title>经略三国 8.0</title>
+  <meta name="description" content="经略三国 · 全国统筹与战后秩序">
+  <title>经略三国 9.0 · 全国统筹</title>
   <link rel="stylesheet" href="./v2/style.css">
+  <link rel="stylesheet" href="./v2/council.css">
   <script type="module" src="./v2/main.js"></script>
 </head>
 <body data-immersive="false">
@@ -16,7 +17,7 @@
       <div class="v2-title-meta">
         <div class="v2-title-row">
           <h1>经略三国</h1>
-          <span class="v2-ver-pill">8.0</span>
+          <span class="v2-ver-pill">9.0</span>
           <button type="button" class="v2-weather-pill" id="v2-weather" title="当前时令天时"></button>
         </div>
         <div class="v2-date-line" id="v2-date">199年1月上旬</div>
@@ -31,6 +32,7 @@
     </dl>
 
     <div class="v2-actions">
+      <button type="button" class="v2-btn secondary" id="open-national" aria-haspopup="dialog">全国</button>
       <button type="button" class="v2-btn secondary" id="open-cabinet" title="军机处：审阅重臣建言、税率调控与理政托管 (B)">军机处<span class="v2-dot-badge" id="cabinet-badge" hidden>0</span></button>
       <button type="button" class="v2-btn quiet" id="open-court" title="朝堂六卿、委任军团、地方州牧、郡国农商与外交 (C)">朝堂</button>
       <button type="button" class="v2-btn quiet" id="open-log" title="战局大事纪要 (L)">奏报</button>
@@ -68,6 +70,7 @@
       </div>
 
       <div class="v2-ticker" id="v2-ticker" role="status" hidden></div>
+      <button type="button" class="v2-btn secondary" id="national-map-note" aria-haspopup="dialog" hidden></button>
       <div class="v2-tooltip" id="v2-tooltip" hidden></div>
     </section>
 
@@ -81,6 +84,17 @@
     </aside>
   </main>
 
+  <dialog id="national-dialog" class="v2-dialog" aria-labelledby="national-title">
+    <div class="national-shell">
+      <header class="v2-dialog-head">
+        <h2 id="national-title">全国统筹</h2>
+        <button type="button" class="v2-btn quiet" data-national-close>回地图</button>
+      </header>
+      <nav aria-label="全国决策" class="national-tabs"></nav>
+      <div class="national-body"></div>
+      <p class="national-status" role="status"></p>
+    </div>
+  </dialog>
   <dialog id="court-dialog" class="v2-dialog" aria-labelledby="court-title">
     <div class="v2-dialog-shell">
       <header class="v2-dialog-head">
@@ -120,7 +134,7 @@
     <div class="v2-dialog-shell">
       <header class="v2-dialog-head">
         <div>
-          <h2 id="menu-title">经略三国 8.0 · 剧本、存档槽与设置</h2>
+          <h2 id="menu-title">经略三国 9.0 · 剧本、存档与设置</h2>
           <p class="v2-dialog-sub">择定汉末三国十一大史实剧本，运筹壮丁练兵、险关兵法、破招会战与变法谍网</p>
         </div>
         <button type="button" class="v2-btn quiet" data-close="menu-dialog">返回战局</button>
@@ -208,7 +222,7 @@
 
   <nav class="v2-mobile-nav" id="v2-mobile-nav" aria-label="移动端主导航">
     <button type="button" class="v2-mob-btn" id="mob-nav-map"><span>🗺️</span><small>沙盘</small></button>
-    <button type="button" class="v2-mob-btn" id="mob-nav-cabinet"><span>🏛️</span><small>军机<b class="v2-mob-badge" id="mob-cabinet-badge" hidden>0</b></small></button>
+    <button type="button" class="v2-mob-btn" id="mob-nav-cabinet"><span>🏛️</span><small>国策<b class="v2-mob-badge" id="mob-cabinet-badge" hidden>0</b></small></button>
     <button type="button" class="v2-mob-btn" id="mob-nav-corps"><span>🚩</span><small>军团</small></button>
     <button type="button" class="v2-mob-btn" id="mob-nav-court"><span>👑</span><small>朝堂</small></button>
     <button type="button" class="v2-mob-btn" id="mob-nav-menu"><span>⚙️</span><small>菜单</small></button>

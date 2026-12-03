@@ -1041,7 +1041,8 @@ export function forecastAttack(era, state, order, faction = state.player, condit
     ? (terrain === "pass" ? 1.24 : terrain === "river" ? (hasTrait(leader, "navy") || conditions.travel === "water" ? 1.04 : 1.16) : 1)
     : (terrain === "pass" ? 1.12 : terrain === "river" ? 1.08 : 1);
   const ground = rawGround > 1 ? 1 + (rawGround - 1) * (1 - tacticFx.terrainReduction) : rawGround;
-  const combinedWallFactor = traitFx.wallFactor * tacticFx.wallFactor * attTech.wallFactor * supFx.wallFactor * bldFx.wallFactor * espFx.wallFactor * scFx.wallFactor * engFx.wallFactor;
+  const fortifiedApproach = state?.century && tacticFx.id === "assault" && targetHolding?.defense >= 3 ? 1.28 : 1;
+  const combinedWallFactor = traitFx.wallFactor * tacticFx.wallFactor * attTech.wallFactor * supFx.wallFactor * bldFx.wallFactor * espFx.wallFactor * scFx.wallFactor * engFx.wallFactor * fortifiedApproach;
   const forceSurrender = Boolean(conditions.surrender || tacFx?.surrender);
   const defense = forceSurrender ? Math.max(0, offense - 1)
     : Math.round((defensiveStrength(era, targetHolding, state, order.to, combinedWallFactor) + (conditions.relief ?? 0))

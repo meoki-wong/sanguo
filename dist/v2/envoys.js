@@ -75,7 +75,8 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
   // 1. Weakened hostile neighbor begging for peace + tribute
   const weakFoe = rivals
     .filter((r) => r.hostile && r.neighbor && (pStats.count >= r.stats.count * 1.45 || r.stats.count <= 2))
-    .sort((a, b) => a.stats.count - b.stats.count)[0];
+    .sort((a, b) => Number(state.council?.rivals[b.fk]?.choice === "bargain") - Number(state.council?.rivals[a.fk]?.choice === "bargain")
+      || a.stats.count - b.stats.count)[0];
 
   if (weakFoe && (roll % 3 === 0 || weakFoe.stats.count <= 2)) {
     const tributeGold = clamp(32 + weakFoe.stats.count * 8, 35, 75);

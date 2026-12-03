@@ -9,17 +9,20 @@ import { createMapV2 } from "./map.js";
 import { createUiV2 } from "./ui.js";
 import { enrichWorld } from "../personnel.js";
 import { createSoundController } from "../sound.js";
+import { createCouncilDesk } from "./council-desk.js";
+import { createCouncilModels } from "./model-panel.js";
+import { enableCouncil } from "./national-council.js";
 
 const AUTOSAVE_KEY = "jinglue-sanguo:v2:autosave";
 
 function loadAutosave(world) {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (raw) return deserializeStateV2(world, raw);
+    if (raw) return enableCouncil(deserializeStateV2(world, raw));
   } catch {
     // Fallback to clean start
   }
-  return createGameV2(world, 199, "cao", { difficulty: "standard" });
+  return createGameV2(world, 208, "liu", { difficulty: "standard", council: true });
 }
 
 let autosaveTimer = null;
@@ -54,13 +57,18 @@ async function boot() {
   let speedIndex = 0;
   let flowing = false;
   let flowTimer = null;
+  let turnInProgress = false;
+  let lastManualTurn = -1000;
+  let councilDesk;
+  const models = createCouncilModels();
   const $ = (id) => document.getElementById(id);
 
   window.addEventListener("beforeunload", () => saveAutosave(state, true));
 
   function setState(next) {
     state = next;
-    saveAutosave(state);
+    saveAutosave(state, true);
+    councilDesk?.render();
     sound?.setBgmMood?.(computeThreats(world, state).some((t) => t.kind === "siege" || t.kind === "marching") ? "war" : "peace");
   }
 
@@ -151,11 +159,23 @@ async function boot() {
     getState: () => state,
     setState,
     mapApi,
+    openNational: (...args) => { stopFlow(); councilDesk.open(...args); },
     onNewGame(fresh) {
       stopFlow();
-      setState(fresh);
+      councilDesk?.reset();
+      setState(enableCouncil(fresh));
       ui.renderAll();
     },
+  });
+  councilDesk = createCouncilDesk(world, {
+    getState: () => state,
+    commit(next) { setState(next); ui.renderAll(); },
+    advance: () => manualTurn(),
+    locate: (key) => { if (key) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
+    fronts: () => ui.openCourtDialog("delegation"),
+    cabinet: () => ui.openCabinetDialog(),
+    journal: () => ui.openCourtDialog("chronicle"),
+    model: models.panel,
   });
 
   function syncFlowUi() {
@@ -182,13 +202,14 @@ async function boot() {
   function scheduleNextFlowTick(delayMs = SPEED_MODES[speedIndex].ms) {
     clearTimeout(flowTimer);
     if (!flowing || state.outcome !== "ongoing") return;
-    flowTimer = setTimeout(() => {
+    flowTimer = setTimeout(async () => {
       if (!flowing || state.outcome !== "ongoing") return;
       if (document.querySelector("dialog[open]")) {
         stopFlow();
         return;
       }
-      const evs = stepOneDekad();
+      const evs = await stepOneDekad(true);
+      if (!flowing) return;
       if (state.outcome !== "ongoing") {
         stopFlow();
         return;
@@ -206,7 +227,7 @@ async function boot() {
           e.kind === "capture"
           && e.participants?.includes(state.player)
           && e.faction !== state.player
-        ));
+        )) ?? evs.find(({ kind }) => ["council-secession", "council-aid-default", "council-provisions-held"].includes(kind));
       }
       if (hotEv) {
         stopFlow(`⚠️ 紧急军情：${hotEv.text}`);
@@ -227,10 +248,22 @@ async function boot() {
     scheduleNextFlowTick(160);
   }
 
-  function stepOneDekad() {
-    if (state.outcome !== "ongoing") return [];
+  async function stepOneDekad(background = false) {
+    if (state.outcome !== "ongoing" || turnInProgress) return [];
     const prev = state;
-    const next = advanceDekad(world, state, { allowTacticalPrompt: true });
+    let rivalOrders;
+    if (models.isDue(prev)) {
+      turnInProgress = true;
+      $("advance-dekad").disabled = true;
+      ui.showTicker("各势力正在拟定本月方略…");
+      try { rivalOrders = await models.plan(prev); }
+      finally {
+        turnInProgress = false;
+        $("advance-dekad").disabled = false;
+      }
+      if (state !== prev || background && !flowing) return [];
+    }
+    const next = advanceDekad(world, prev, { allowTacticalPrompt: true, rivalOrders });
     setState(next);
 
     const evs = next.lastTurnEvents || [];
@@ -255,10 +288,14 @@ async function boot() {
     return evs;
   }
 
-  $("advance-dekad")?.addEventListener("click", () => {
+  function manualTurn() {
     if (flowing) stopFlow();
-    stepOneDekad();
-  });
+    if (performance.now() - lastManualTurn < 300 || turnInProgress) return;
+    lastManualTurn = performance.now();
+    return stepOneDekad();
+  }
+  $("advance-dekad")?.addEventListener("click", manualTurn);
+  $("open-national")?.addEventListener("click", () => { stopFlow(); councilDesk.open(); });
 
   $("toggle-flow")?.addEventListener("click", () => {
     setFlowing(!flowing);
@@ -308,8 +345,7 @@ async function boot() {
     } else if (k === "n") {
       if (!document.querySelector("dialog[open]")) {
         ev.preventDefault();
-        if (flowing) stopFlow();
-        stepOneDekad();
+        manualTurn();
       }
     } else if (k === "g") {
       ev.preventDefault();
@@ -339,6 +375,7 @@ async function boot() {
   });
 
   syncFlowUi();
+  councilDesk.render();
 
   // Initial selection on player's capital / first city (never auto-hijack screen with popups on boot)
   const firstPlayerCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;

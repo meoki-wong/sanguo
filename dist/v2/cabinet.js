@@ -450,10 +450,11 @@ export function runAutoGovernanceMonthly(world, state, events = [], helpers = {}
     }
   }
 
-  if (flags.autoEconomy && (cur.factions?.[player]?.treasury ?? 0) >= 85) {
+  const constructionReserve = helpers.funded ? 8 : 85;
+  if (flags.autoEconomy && (cur.factions?.[player]?.treasury ?? 0) >= constructionReserve) {
     const econ = estimateFactionEconomy(cur, player);
     const buildProp = buildCabinetBriefings(world, cur, { fresh: true }).find((p) => p.action?.kind === "build");
-    if (buildProp && cur.factions[player].treasury >= 85) {
+    if (buildProp && cur.factions[player].treasury >= constructionReserve) {
       const { cityKey, trackId } = buildProp.action.payload;
       try {
         cur = upgradeCityBuilding(world, cur, cityKey, trackId, { actorFaction: player, silent: true });

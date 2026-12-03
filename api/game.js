@@ -5,6 +5,7 @@ import { cloudModelUrl, requestPublicModel, verifyCloudModelAddress } from "../p
 import { advanceQuarter, decodeSave, gameOutcome, turnVersion } from "../dist/engine.js";
 import { enrichWorld } from "../dist/personnel.js";
 import { turnStreamType } from "../dist/turn-stream.js";
+import { resolveCouncilModelRequest } from "../council-model.mjs";
 
 export const maxDuration = 60;
 const world = enrichWorld(JSON.parse(await readFile(new URL("../dist/assets/world.json", import.meta.url), "utf8")));
@@ -87,7 +88,7 @@ export default {
     const origin = request.headers.get("origin");
     if (origin && origin !== url.origin) return json({ error: "请从游戏页面访问。" }, 403);
     if (operation === "status" && request.method === "GET") return json({ ready: false, ...cloudStatus });
-    if (request.method !== "POST" || !["models", "test", "settings", "turn"].includes(operation)) {
+    if (request.method !== "POST" || !["models", "test", "settings", "turn", "council"].includes(operation)) {
       return json({ error: "接口不存在。" }, 404);
     }
     if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
@@ -96,6 +97,11 @@ export default {
     let body;
     try { body = await readJson(request); }
     catch { return json({ error: "请求数据无效或过大。" }, 400); }
-    return operation === "turn" ? settleTurn(request, body) : modelOperation(operation, body);
+    if (operation === "turn") return settleTurn(request, body);
+    if (operation === "council") {
+      const result = await resolveCouncilModelRequest(world, body);
+      return json(result.body, result.status);
+    }
+    return modelOperation(operation, body);
   },
 };

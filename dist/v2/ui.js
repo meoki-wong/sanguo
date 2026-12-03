@@ -37,6 +37,8 @@ import {
   setTaxLevel, setWeatherFxEnabled, smartAutoDispatch, sowDiscord, stratagemCooldownLeft,
   tacticalStanceBonus, trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "./engine.js";
+import { importCouncilSave, quarterlyBackupSlot } from "./save-migration.js";
+import { renderBattleScene } from "../battle-scene.js";
 
 const SAVE_SLOTS_KEY = "jinglue-sanguo:v6:slots";
 const ONBOARD_KEY = "jinglue-sanguo:v6:onboarded";
@@ -92,7 +94,7 @@ function esc(str = "") {
   }[m]));
 }
 
-export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame }) {
+export function createUiV2({ world, sound, getState, setState, mapApi, openNational, onNewGame }) {
   let selectedCity = null;
   let selectedArmyId = null;
   let selectedEdge = null; // { edgeKey, aKey, bKey }
@@ -1501,6 +1503,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       selectedCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;
     }
     renderCityInspector(state, selectedCity);
+    if (state.council?.transitions[selectedCity]) {
+      const city = selectedCity;
+      const recovery = document.createElement("button");
+      recovery.type = "button";
+      recovery.className = "v2-btn secondary";
+      recovery.id = "city-recovery";
+      recovery.textContent = "战后接管";
+      recovery.onclick = () => openNational("pending", city);
+      $("inspector-body").prepend(recovery);
+    }
   }
 
   function renderCabinetDialog() {
@@ -3084,6 +3096,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       <div style="display:flex;flex-wrap:wrap;gap:0.5rem;padding-top:0.4rem;border-top:1px solid var(--border)">
         <button type="button" class="v2-btn primary" id="menu-start-game" style="flex:1">🚩 开启选定剧本战局</button>
         <button type="button" class="v2-btn secondary" id="menu-export-save">导出存档 JSON</button>
+        <button type="button" class="v2-btn quiet" id="menu-export-quarterly" hidden>导出迁移前旧档</button>
         <label class="v2-btn quiet" style="display:inline-flex;align-items:center">
           导入存档<input type="file" id="menu-import-file" accept=".json" hidden>
         </label>
@@ -3152,7 +3165,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       renderMenuDialog();
     });
     $("menu-start-game")?.addEventListener("click", () => {
-      const next = createGameV2(world, menuScenarioYear, menuFaction, { difficulty: menuDifficulty });
+      const next = createGameV2(world, menuScenarioYear, menuFaction, { difficulty: menuDifficulty, council: true });
       selectedEdge = null;
       selectedArmyId = null;
       selectedCity = Object.values(next.cities).find((c) => c.owner === next.player)?.key || world.cities[0].key;
@@ -3179,7 +3192,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       if (!file) return;
       try {
         const text = await file.text();
-        const loaded = deserializeStateV2(world, text);
+        const { state: loaded, quarterly } = importCouncilSave(world, text);
+        if (quarterly) localStorage.setItem(quarterlyBackupSlot, text);
         selectedEdge = null;
         selectedArmyId = null;
         selectedCity = Object.values(loaded.cities).find((c) => c.owner === loaded.player)?.key || world.cities[0].key;
@@ -3195,6 +3209,19 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         showTicker(`⚠️ ${err.message}`);
       }
     });
+    const oldBackup = $("menu-export-quarterly");
+    if (oldBackup) {
+      oldBackup.hidden = !localStorage.getItem(quarterlyBackupSlot);
+      oldBackup.onclick = () => {
+        const raw = localStorage.getItem(quarterlyBackupSlot);
+        if (!raw) return;
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+        link.download = "jinglue-sanguo-quarterly-backup.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 0);
+      };
+    }
     body.querySelectorAll("[data-slot-save]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const sid = btn.dataset.slotSave;
@@ -3258,6 +3285,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
 
   function checkOutcomeDialog(state) {
     if (state.outcome === "ongoing") return;
+    if (state.council?.conclusion && $("national-dialog")?.open) return;
     const dialog = $("outcome-dialog");
     if (!dialog || dialog.open) return;
     const won = state.outcome === "victory";
@@ -3266,10 +3294,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     let outIdx = 0;
     let outTimer = null;
 
-    $("outcome-title").textContent = won ? "🏆 四海归一 · 天下兴亡史" : "🥀 社稷倾覆 · 战局告终";
+    $("outcome-title").textContent = state.council?.conclusion ? "本章结卷" : won ? "🏆 四海归一 · 天下兴亡史" : "🥀 社稷倾覆 · 战局告终";
     $("outcome-sub").textContent = `${cal.label} · 历时 ${state.turn} 旬`;
     $("outcome-body").innerHTML = `
-      <p class="v2-muted" style="margin:0">${won ? `恭喜主公率${factionNameV2(world, state, state.player)}定鼎九州四十四城！以下为全史演变回顾与功勋名将榜：` : "所余城池尽失，可随时回溯历史演进或开启新剧本重图霸业。"}</p>
+      <p class="v2-muted" style="margin:0">${state.council?.conclusion ? "本章目标已达成。可从「全国 → 纪事」继续原局。" : won ? `恭喜主公率${factionNameV2(world, state, state.player)}定鼎九州四十四城！以下为全史演变回顾与功勋名将榜：` : "所余城池尽失，可随时回溯历史演进或开启新剧本重图霸业。"}</p>
       <div class="v2-card">
         <div class="v2-card-head">
           <h3>🕰️ 九州疆域演变全史</h3>
@@ -3501,9 +3529,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     destroyTacticalCtrl();
     dialog.dataset.battleId = spec.id;
 
-    $("tactical-title").textContent = `⚔️ 关键会战：${spec.title}`;
+    $("tactical-title").textContent = spec.title;
     const terInfo = COMBAT_WIDTH_V8[spec.terrain] || COMBAT_WIDTH_V8.plain;
-    $("tactical-sub").textContent = `地形：${terInfo.name}（展开宽度 ${terInfo.width}）· 天时：${spec.weather?.icon || ""}${spec.weather?.name || "晴朗"}`;
+    $("tactical-sub").textContent = `${terInfo.name} · ${spec.weather?.name || "晴朗"} · 战线宽度 ${terInfo.width}`;
     const body = $("tactical-body");
     const pElite = spec.playerSide.eliteUnit ? ELITE_UNITS_V7[spec.playerSide.eliteUnit] : null;
     const eElite = spec.enemySide.eliteUnit ? ELITE_UNITS_V7[spec.enemySide.eliteUnit] : null;
@@ -3527,7 +3555,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
               </div>
             </div>
             <div class="v7-tac-mid">
-              <div class="v7-tac-timer" id="tac-timer">00s</div>
+              <div class="v7-tac-timer" id="tac-timer">0 秒</div>
               ${spec.kind === "siege" ? `<div class="v7-tac-wall" id="tac-wall">城防 ${spec.wall}</div>` : `<div class="v7-tac-wall">${esc(terInfo.name)}</div>`}
             </div>
             <div class="v7-tac-side right">
@@ -3542,19 +3570,18 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           <canvas class="v7-tactical-canvas" id="v7-tactical-canvas"></canvas>
 
           <div class="v7-order-strip">
-            <span>🚩 战场军令：<strong id="tac-orders">5.0</strong> / 10</span>
+            <span>军令 <strong id="tac-orders">5.0</strong> / 10</span>
             <div style="display:flex;gap:0.4rem">
-              <button type="button" class="v2-btn quiet" id="tac-speed" style="padding:0.22rem 0.55rem;font-size:0.74rem">⚡ 1× 流速</button>
-              <button type="button" class="v2-btn secondary" id="tac-autofinish" style="padding:0.22rem 0.6rem;font-size:0.74rem">⏩ 立即速决</button>
+              <button type="button" class="v2-btn quiet" id="tac-speed" style="padding:0.22rem 0.55rem;font-size:0.74rem">速度 1×</button>
+              <button type="button" class="v2-btn secondary" id="tac-autofinish" style="padding:0.22rem 0.6rem;font-size:0.74rem">立即速决</button>
             </div>
           </div>
 
           <div class="v7-tactical-cmds">
             ${Object.values(TACTICAL_COMMANDS_V7).map((cmd) => `
               <button type="button" class="v7-cmd-btn" data-tac-cmd="${esc(cmd.id)}" title="${esc(cmd.desc)}">
-                <span class="v7-cmd-icon">${cmd.icon}</span>
                 <strong>${esc(cmd.id === "hero_art" ? (spec.playerSide.art?.name || cmd.name) : cmd.name)}</strong>
-                <small>耗 ${cmd.cost} 令</small>
+                <small data-cmd-cost>${cmd.cost} 军令</small>
               </button>`).join("")}
           </div>
           <div id="tac-result-slot"></div>
@@ -3577,13 +3604,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
           if (pm) pm.style.width = `${h.pMorale}%`;
           if (em) em.style.width = `${h.eMorale}%`;
           if (ord) ord.textContent = h.orders.toFixed(1);
-          if (tmr) tmr.textContent = `${String(h.elapsed).padStart(2, "0")}s`;
+          if (tmr) tmr.textContent = `${h.elapsed} 秒`;
           if (wl && spec.kind === "siege") wl.textContent = h.wall > 0 ? `城防 ${h.wall}` : "城垣已破";
           body.querySelectorAll("[data-tac-cmd]").forEach((btn) => {
             const cid = btn.dataset.tacCmd;
             const c = TACTICAL_COMMANDS_V7[cid];
             const cdLeft = Math.max(0, (h.cooldowns[cid] || 0) - h.nowMs);
             btn.disabled = h.finished || h.orders < c.cost || cdLeft > 0;
+            const cost = btn.querySelector("[data-cmd-cost]");
+            const availability = cdLeft > 0 ? `${Math.ceil(cdLeft / 1000)} 秒后可用` : `${c.cost} 军令`;
+            if (cost.textContent !== availability) cost.textContent = availability;
             const shouldGlow = Boolean(h.telegraph) && !btn.disabled && (cid === "ambush_pincer" || cid === "iron_wall" || cid === "hero_art");
             btn.classList.toggle("counter-glow", shouldGlow);
           });
@@ -3591,13 +3621,15 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
         onFinish(outcome) {
           const slot = $("tac-result-slot");
           if (slot) {
+            body.querySelector(".v7-tactical-cmds").hidden = true;
+            body.querySelector(".v7-order-strip").hidden = true;
             slot.innerHTML = `
               <div class="v2-card ${outcome.playerWon ? "" : "siege-alert"}" style="margin-top:0.3rem;text-align:center">
                 <strong style="font-size:1.05rem;color:${outcome.playerWon ? "#8df2b0" : "#ff9b89"}">
-                  ${outcome.playerWon ? (outcome.moraleRout ? "💥 敌军炸营溃逃 · 以奇大捷！" : "🏆 亲临督战 · 会战大捷！") : "🛡️ 战阵受挫 · 全军收拢整备"}
+                  ${outcome.playerWon ? (outcome.moraleRout ? "胜利 · 敌军溃退" : "会战告捷") : "战败 · 收拢残部"}
                 </strong>
-                <p class="v2-muted" style="margin:0.2rem 0">我军残余 ${outcome.playerTroopsLeft.toLocaleString()} 人 · 敌军残余 ${outcome.enemyTroopsLeft.toLocaleString()} 人${outcome.counterCount ? ` · ⚡破招 ${outcome.counterCount} 次` : ""}</p>
-                <button type="button" class="v2-btn primary" id="tac-confirm-return" style="width:100%">🚩 凯旋归阵 · 写回九州沙盘</button>
+                <p class="v2-muted" style="margin:0.2rem 0">我军剩余 ${outcome.playerTroopsLeft.toLocaleString()} 人 · 敌军剩余 ${outcome.enemyTroopsLeft.toLocaleString()} 人${outcome.counterCount ? ` · 破招 ${outcome.counterCount} 次` : ""}</p>
+                <button type="button" class="v2-btn primary" id="tac-confirm-return" style="width:100%">记录战果，返回地图</button>
               </div>`;
             $("tac-confirm-return")?.addEventListener("click", () => {
               destroyTacticalCtrl();
@@ -3621,7 +3653,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       });
       $("tac-speed")?.addEventListener("click", (ev) => {
         const sp = activeTacticalCtrl?.toggleSpeed() || 1;
-        ev.currentTarget.textContent = `⚡ ${sp}× 流速`;
+        ev.currentTarget.textContent = `速度 ${sp}×`;
       });
       $("tac-autofinish")?.addEventListener("click", () => activeTacticalCtrl?.autoFinish());
     };
@@ -3655,22 +3687,22 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
 
         <div class="v2-card" style="padding:0.58rem 0.7rem">
           <div class="v2-row-top">
-            <strong style="font-size:0.82rem">🎯 战前布阵（探马报：敌阵摆出【${enemyStanceSpec.icon}${esc(enemyStanceSpec.name)}】）</strong>
+            <strong style="font-size:0.82rem">战前布阵 · 敌军部署 ${esc(enemyStanceSpec.name)}</strong>
             <span class="v2-badge" style="color:${preview.relation === "counter" ? "#84f2ad" : preview.relation === "countered" ? "#ff9b89" : "var(--gold)"}">${esc(preview.label)}</span>
           </div>
           <div class="v8-stance-grid">
             ${Object.values(TACTICAL_STANCES_V8).map((st) => `
               <button type="button" class="v8-stance-btn ${chosenStance === st.id ? "active" : ""}" data-pick-stance="${st.id}" title="${esc(st.desc)}">
-                <strong>${st.icon} ${esc(st.name)}</strong>
-                <small>${st.counters === enemyStanceSpec.id ? "✅ 克制敌阵" : enemyStanceSpec.counters === st.id ? "⚠️ 遭敌克制" : "正面交锋"}</small>
+                <strong>${esc(st.name)}</strong>
+                <small>${st.counters === enemyStanceSpec.id ? "克制敌阵" : enemyStanceSpec.counters === st.id ? "遭敌克制" : "正面交锋"}</small>
               </button>`).join("")}
           </div>
-          <p class="v2-muted" style="font-size:0.72rem;margin:0.25rem 0 0">${esc(TACTICAL_STANCES_V8[chosenStance]?.desc || "")} · 战中注意敌将红条蓄力，用「伏兵破招」打断可一举打崩敌军士气！</p>
+          <p class="v2-muted" style="font-size:0.72rem;margin:0.25rem 0 0">${esc(TACTICAL_STANCES_V8[chosenStance]?.desc || "")} · 敌军蓄力时可用「伏兵破招」打断。</p>
         </div>
 
         <div style="display:flex;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem">
-          <button type="button" class="v2-btn primary" id="btn-tac-enter" style="flex:1.4">⚔️ 擂鼓开战（亲临战术沙盘）</button>
-          <button type="button" class="v2-btn quiet" id="btn-tac-auto" style="flex:1">⚡ 委任自动结算</button>
+          <button type="button" class="v2-btn primary" id="btn-tac-enter" style="flex:1.4">亲临督战</button>
+          <button type="button" class="v2-btn quiet" id="btn-tac-auto" style="flex:1">委任主将</button>
         </div>`;
 
       body.querySelectorAll("[data-pick-stance]").forEach((btn) => {
@@ -3777,8 +3809,31 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     const attWon = Boolean(rep.winnerFaction && rep.attacker?.faction === rep.winnerFaction);
     const attLoss = rep.losses?.attacker ?? (attWon ? rep.losses?.winner : rep.losses?.loser) ?? 0;
     const defLoss = rep.losses?.defender ?? (attWon ? rep.losses?.loser : rep.losses?.winner) ?? 0;
+    const battle = $("battle-body");
+    const setScene = (step = 0) => {
+      const holder = $("national-battle-scene");
+      if (!holder) return;
+      const kind = (unit) => unit?.troopType === "cavalry" ? "cavalry" : unit?.troopType === "navy" ? "navy" : "infantry";
+      const sides = [[rep.attacker, attLoss, attCol], [rep.defender, defLoss, defCol]].map(([unit, loss, color]) => ({
+        faction: unit.faction, kind: kind(unit), troops: unit.troops || 0, loss, color,
+      }));
+      const { canvas } = renderBattleScene({ terrain: rep.terrain, siege: rep.kind === "capture", site: rep.location,
+        from: attFactionName, to: defFactionName, sides, step, winner: rep.winnerFaction, century: true });
+      canvas.style.width = "100%";
+      holder.replaceChildren(canvas);
+      for (const button of battle.querySelectorAll("[data-national-battle]")) button.setAttribute("aria-pressed", String(Number(button.dataset.nationalBattle) === step));
+    };
 
-    $("battle-body").innerHTML = `
+    battle.innerHTML = `
+      <section class="national-card">
+        <div id="national-battle-scene"></div>
+        <div class="national-row" aria-label="会战回顾">
+          <button type="button" class="v2-btn quiet" data-national-battle="0">布阵</button>
+          <button type="button" class="v2-btn quiet" data-national-battle="1">接战</button>
+          <button type="button" class="v2-btn quiet" data-national-battle="2">战果</button>
+        </div>
+        ${rep.occupied ? `<p>战后由 ${esc(factionNameV2(world, state, rep.occupied))} 接管。</p>` : ""}
+      </section>
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.4rem">
         <div style="display:flex;align-items:center;gap:0.45rem;font-size:0.86rem">
           <span class="v2-fac-dot" style="background:${winCol}"></span>
@@ -3817,6 +3872,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
       </div>`;
 
     openDialogSafe(dialog);
+    setScene();
+    for (const control of battle.querySelectorAll("[data-national-battle]")) control.onclick = () => setScene(Number(control.dataset.nationalBattle));
   }
 
   function quickPrimeTarget(targetCityKey) {
@@ -3920,7 +3977,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, onNewGame
     }
     setInspectorCollapsed(true);
   });
-  $("mob-nav-cabinet")?.addEventListener("click", () => openCabinetDialog());
+  $("mob-nav-cabinet")?.addEventListener("click", () => openNational("brief"));
   $("mob-nav-corps")?.addEventListener("click", () => openCourtDialog("delegation"));
   $("mob-nav-court")?.addEventListener("click", () => openCourtDialog("offices"));
   $("mob-nav-menu")?.addEventListener("click", () => openMenuDialog());

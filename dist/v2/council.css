@@ -1,0 +1,61 @@
+#national-dialog {
+  width: min(45rem, calc(100dvw - 1rem));
+  max-height: min(86dvh, 47rem);
+  margin: auto;
+  overflow: hidden;
+  border-color: #967a57;
+  background: #27261f;
+  color: #f0e3cb;
+}
+.national-shell {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: .55rem;
+  padding: .8rem;
+  max-height: min(86dvh, 47rem);
+}
+.national-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: .25rem;
+}
+.national-tabs button[aria-current="page"], .national-row button[aria-pressed="true"] {
+  color: #ffe1aa;
+  border-color: #c89c58;
+  background: #443a27;
+}
+.national-body { min-height: 0; display: grid; align-content: start; gap: .55rem; overflow: auto; overscroll-behavior: contain; }
+.national-card { min-width: 0; display: grid; align-content: start; gap: .4rem; background: #302f26; padding: .65rem; border: 1px solid #5d5545; border-radius: .35rem; }
+.national-card :is(h3,p), .national-status { margin: 0; }
+.national-card h3 { font-size: 1rem; color: #f7dfb1; }
+.national-hero { min-height: 5.2rem; align-content: end; background: linear-gradient(90deg, #22231cef, #22231ca0 58%, #22231c00), url("../assets/century-battlefield.webp") right top / 200% auto; }
+.national-hero h3 { font-size: 1.35rem; }
+.national-copy { color: #dfd4bd; font-size: .87rem; line-height: 1.45; }
+.national-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; min-width: 0; }
+.national-row :is(input,select) { min-width: 0; }
+.national-field { display: flex; align-items: center; gap: .36rem; font-size: .84rem; }
+.national-field input { min-width: 0; border: 1px solid #776747; background: #1d201b; color: inherit; padding: .35rem .45rem; border-radius: .25rem; }
+.national-field input[type="number"] { width: 4.6rem; }
+.national-field input:not([type="number"]) { flex: 1; }
+.national-status { font-size: .85rem; color: #f7d794; }
+.national-status:empty { display: none; }
+#national-map-note { position: absolute; z-index: 6; left: .65rem; top: 3.1rem; max-width: calc(100% - 4rem); }
+#national-map-note[hidden] { display: none; }
+@media (max-width: 780px) {
+  #open-national { display: none; }
+  #national-dialog { inset: auto .35rem .4rem; width: calc(100dvw - .7rem); }
+  .national-shell { padding: .52rem; gap: .42rem; }
+  .national-tabs .v2-btn { padding-inline: .18rem; }
+  .national-shell :is(button,select,input) { min-height: 2.42rem; }
+  #national-map-note { left: .4rem; top: 3rem; }
+}
+@media (max-height: 470px) {
+  .national-shell { gap: .25rem; padding: .35rem; }
+  .national-card { padding: .38rem; gap: .24rem; }
+  .national-shell :is(button,select,input) { min-height: 1.85rem; }
+  .national-hero { min-height: 3.1rem; }
+}
+.v7-order-strip[hidden],
+.v7-tactical-cmds[hidden] {
+  display: none;
+}

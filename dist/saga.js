@@ -455,7 +455,7 @@ export function settleSagaQuarter(world, era, state) {
     const reformRes = settleReformsTurn(tribeRes.state);
     const commRes = settleCommerceTurn(reformRes.state);
     const advState = spawnAdventures(world, commRes.state);
-    const uphRes = settleUpheavalTurn(world, era, advState);
+    const uphRes = settleUpheavalTurn(world, eraByYear(world, advState), advState);
     const vasRes = settleVassalsTurn(uphRes.state);
     const disRes = settleDisastersTurn(world, vasRes.state);
     const spTp = specialtyEconomyModifiers(disRes.state, disRes.state.player).tpBonus;
@@ -464,10 +464,16 @@ export function settleSagaQuarter(world, era, state) {
     }
     clearCoordinatedTargets(disRes.state);
     const snapState = recordHistorySnapshot(disRes.state);
-    state.cities = snapState.cities;
-    state.factions = snapState.factions;
-    if (snapState.recruitedOfficers) state.recruitedOfficers = snapState.recruitedOfficers;
-    state.saga = snapState.saga;
+    if (uphRes.notes.length) {
+      // Restore the entire handover, including postings and the movement or absorption of armies.
+      for (const key of Object.keys(state)) if (!Object.hasOwn(snapState, key)) delete state[key];
+      Object.assign(state, snapState);
+    } else {
+      state.cities = snapState.cities;
+      state.factions = snapState.factions;
+      if (snapState.recruitedOfficers) state.recruitedOfficers = snapState.recruitedOfficers;
+      state.saga = snapState.saga;
+    }
     const chProg = evaluateChallengeProgress(state);
     if (chProg && state.saga?.challenge) {
       state.saga.challenge.status = chProg.status;

@@ -1,5 +1,7 @@
 // v22.0 — 乱世剧变：降将献城、地方自立与残部复国
 // 状态挂在 state.saga.upheavals 下，兼容旧存档与非 century 模式。
+import { eraByYear } from "./engine.js";
+import { handoverCities } from "./polity-handover.js";
 
 function buildAdj(world) {
   const adj = new Map();
@@ -37,7 +39,7 @@ export function inciteCityDefection(world, state, targetCityKey, actor = state.p
   // 若敌城兵力 <= 3200 且敌方士气 < 65，直接举城来降！否则引发半数守军倒戈削弱
   const enemyMorale = next.factions?.[target.owner]?.morale ?? 75;
   if (next.cities[targetCityKey].troops <= 3200 && enemyMorale < 68) {
-    next.cities[targetCityKey].owner = actor;
+    handoverCities(world, eraByYear(world, next), next, target.owner, actor, [targetCityKey], "secede", next.turn);
     next.cities[targetCityKey].troops = Math.max(1200, Math.floor(next.cities[targetCityKey].troops * 0.8));
     next.saga.upheavals.push({ turn: next.turn ?? 1, kind: "defection", text: `${cname}守将慕义献城归降！` });
     return {
@@ -94,7 +96,7 @@ export function settleUpheavalTurn(world, era, state) {
       .sort((a, b) => a[1].troops - b[1].troops)[0];
     if (weakCity) {
       const [ck, city] = weakCity;
-      city.owner = fallen;
+      handoverCities(world, era, next, overextendedAi, fallen, [ck], "return", next.turn);
       city.troops = Math.max(2600, city.troops + 1400);
       next.factions[fallen].treasury = Math.max(90, next.factions[fallen].treasury ?? 90);
       next.factions[fallen].grain = Math.max(90, next.factions[fallen].grain ?? 90);

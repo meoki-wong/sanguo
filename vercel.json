@@ -11,6 +11,7 @@
   "rewrites": [
     { "source": "/api/ai", "destination": "/api/game?operation=status" },
     { "source": "/api/ai/:operation(models|settings|test)", "destination": "/api/game?operation=:operation" },
-    { "source": "/api/turn", "destination": "/api/game?operation=turn" }
+    { "source": "/api/turn", "destination": "/api/game?operation=turn" },
+    { "source": "/api/council", "destination": "/api/game?operation=council" }
   ]
 }

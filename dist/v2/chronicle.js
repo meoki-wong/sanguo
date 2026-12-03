@@ -26,6 +26,8 @@ export function recordBattleReport(state, report) {
     losses: report.losses || {},
     artTriggered: (report.artTriggered || []).filter(Boolean),
     shattered: Boolean(report.shattered),
+    ...(report.terrain ? { terrain: report.terrain } : {}),
+    ...(report.occupied ? { occupied: report.occupied } : {}),
   };
   state.battleReports = [entry, ...list].slice(0, 32);
   return entry;

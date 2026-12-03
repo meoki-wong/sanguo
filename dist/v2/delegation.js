@@ -5,6 +5,7 @@ import {
   activeTreaty, availableOfficersInCity, cityByKey, cityNameV2, clamp,
   createArmyRecord, factionNameV2, findRoadPath, forecastDispatch, isHostileV2,
 } from "./constants.js";
+import { authorizedRecruitment, canDispatchColumn } from "./national-council.js";
 import {
   CITY_BUILDINGS_V4, buildingBuildDekads, buildingUpgradeCost, cityTierInfo,
   computeCourtBonuses, computeRegionalGovernorBonus, ensureV4State, upgradeCityBuilding,
@@ -140,7 +141,8 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player,
     (340 + (b.workshop || 0) * 65 + (tier.level - 1) * 45)
     * mSpec.amountMult * govBonus * court.recruitMult * regGov.recruitMult,
   );
-  const amount = Math.min(missing, curManpower, Math.max(80, rawAmt));
+  const amount = Math.min(missing, curManpower, Math.max(80, rawAmt), authorizedRecruitment(state, actorFaction));
+  if (amount <= 0) return { ok: false, reason: "本月委任征募额度已用完。", goldCost, grainCost, amount, cap, manpower: curManpower, newTraining: curTraining };
   const recruitTraining = clamp(mSpec.baseRecruitTraining + (b.workshop || 0) * (mode === "regular" ? 6 : 2), 12, 78);
   const newTraining = blendTraining(city.troops || 0, curTraining, amount, recruitTraining);
   const fac = state.factions?.[actorFaction];
@@ -710,7 +712,7 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
   const deputy = (allowDeputy && avail.length >= 2) ? avail[1] : null;
   const maxSend = Math.max(0, (fromCity.troops || 0) - MIN_GARRISON_LEAVE);
   const troops = clamp(Math.round(maxSend * (stance === "reinforce" ? 0.65 : 0.78)), MIN_DISPATCH_TROOPS, Math.min(2800, maxSend));
-  if (troops < MIN_DISPATCH_TROOPS || (state.factions[player]?.grain ?? 0) < grainCost) return null;
+  if (troops < MIN_DISPATCH_TROOPS || !canDispatchColumn(state) || (state.factions[player]?.grain ?? 0) < grainCost) return null;
 
   fromCity.troops -= troops;
   state.factions[player].grain -= grainCost;
@@ -757,12 +759,13 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
 /**
  * 玩家委任军团每旬自主推演：统筹将领调度、受围驰援、攻城克敌与后勤输血
  */
-export function runPlayerCorpsDekad(world, state, events = []) {
+export function runPlayerCorpsDekad(world, state, events = [], only = null) {
   const player = state?.player;
   const fac = state?.factions?.[player];
   if (!player || !fac || state.outcome !== "ongoing" || !Array.isArray(state.corps) || !state.corps.length) return;
 
   for (const corps of state.corps) {
+    if (only !== null && corps.id !== only) continue;
     corps.cities = (corps.cities || []).filter((ck) => state.cities?.[ck]?.owner === player);
     if (!corps.cities.length) continue;
 
@@ -951,7 +954,7 @@ export function runPlayerCorpsDekad(world, state, events = []) {
                 .filter((c) => c && c.key !== spearhead && !state.sieges?.[c.key] && c.troops >= 1300)
                 .sort((a, b) => b.troops - a.troops)
                 .find((c) => findRoadPath(world, state, player, c.key, spearhead, { allowEnemyEnd: false }));
-              if (donor && fac.grain >= 10) {
+              if (donor && canDispatchColumn(state) && fac.grain >= 10) {
                 const route = findRoadPath(world, state, player, donor.key, spearhead, { allowEnemyEnd: false });
                 const amt = clamp(donor.troops - 850, 400, 750);
                 donor.troops -= amt;
@@ -1043,7 +1046,7 @@ export function runPlayerCorpsDekad(world, state, events = []) {
             .sort((a, b) => b.troops - a.troops)
             .find((c) => !(cityByKey(world, c.key)?.links || []).some((nb) => state.cities[nb] && isHostileV2(state, player, state.cities[nb].owner))
               && findRoadPath(world, state, player, c.key, weakBorder.key, { allowEnemyEnd: false }));
-          if (donor && fac.grain >= 10) {
+          if (donor && canDispatchColumn(state) && fac.grain >= 10) {
             const route = findRoadPath(world, state, player, donor.key, weakBorder.key, { allowEnemyEnd: false });
             const amt = clamp(donor.troops - 1100, 450, 650);
             donor.troops -= amt;
@@ -1082,7 +1085,7 @@ export function runPlayerCorpsDekad(world, state, events = []) {
             .filter((c) => c && c.key !== destKey && !state.sieges?.[c.key] && c.troops >= 1500)
             .sort((a, b) => b.troops - a.troops)
             .find((c) => findRoadPath(world, state, player, c.key, destKey, { allowEnemyEnd: false }));
-          if (donor && fac.grain >= 10) {
+          if (donor && canDispatchColumn(state) && fac.grain >= 10) {
             const route = findRoadPath(world, state, player, donor.key, destKey, { allowEnemyEnd: false });
             const amt = clamp(donor.troops - 950, 450, 700);
             donor.troops -= amt;
@@ -1142,7 +1145,7 @@ export function runPlayerCorpsDekad(world, state, events = []) {
 /**
  * 地方州牧每月依施政方针自动推进州郡基建、政策统筹与征兵
  */
-export function runRegionalGovernorsMonthly(world, state, events = []) {
+export function runRegionalGovernorsMonthly(world, state, events = [], { funded = false } = {}) {
   const player = state?.player;
   const fac = state?.factions?.[player];
   if (!player || !fac || !state.governors) return;
@@ -1163,7 +1166,7 @@ export function runRegionalGovernorsMonthly(world, state, events = []) {
     }
 
     const directive = govRec.directive || "balanced";
-    const reserve = govRec.budgetReserve ?? 60;
+    const reserve = funded ? 0 : govRec.budgetReserve ?? 60;
 
     // Gentle policy alignment for cities left on balanced
     for (const c of regionCities) {

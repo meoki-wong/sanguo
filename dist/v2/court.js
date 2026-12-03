@@ -4,6 +4,7 @@ import {
   CITY_POLICIES, CITY_SPECIALTIES, DIFFICULTY_MODES, NATIONAL_DECREES_V2,
   cityNameV2, clamp, hashStr, isHostileV2,
 } from "./constants.js";
+import { councilYield } from "./national-council.js";
 
 export const CITY_BUILDINGS_V4 = {
   farm: {
@@ -607,8 +608,9 @@ export function estimateFactionEconomy(state, factionKey) {
 
     const cT = Math.round((8 + tier.level * 2.5) * marketMult * pol.treasuryMult * govBonus * ecoMult * specTM * tax.treasuryMult * court.treasuryMult * regGov.treasuryMult * refTreasuryMult);
     const cG = Math.round((9 + tier.level * 2.8) * farmMult * pol.grainMult * govBonus * ecoMult * specGM * tax.grainMult * tuntianMult * court.grainMult * regGov.grainMult * refGrainMult);
-    grossTreasury += cT;
-    grossGrain += cG;
+    const assessment = councilYield(state, city.key);
+    grossTreasury += Math.floor(cT * assessment);
+    grossGrain += Math.floor(cG * assessment);
   }
 
   let fieldTroops = 0;

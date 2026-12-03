@@ -9,6 +9,7 @@ import { advanceQuarter, decodeSave, gameOutcome, turnVersion } from "./dist/eng
 import { enrichWorld } from "./dist/personnel.js";
 import { turnStreamType } from "./dist/turn-stream.js";
 import { createModelService } from "./model-service.mjs";
+import { resolveCouncilModelRequest } from "./council-model.mjs";
 
 const directory = fileURLToPath(new URL("./dist/", import.meta.url));
 const port = Number(process.env.SAN_PORT || 5173);
@@ -167,6 +168,15 @@ const server = createServer(async (request, response) => {
       }
       if (pathname === "/api/turn" && request.method === "POST") {
         await serveTurn(request, response);
+        return;
+      }
+      if (pathname === "/api/council" && request.method === "POST") {
+        try {
+          const result = await resolveCouncilModelRequest(world, await readBody(request));
+          json(response, result.status, result.body);
+        } catch {
+          json(response, 400, { error: "回合数据无效。" });
+        }
         return;
       }
       json(response, 404, { error: "接口不存在。" });

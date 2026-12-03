@@ -405,8 +405,12 @@ export function applyTacticalBattleOutcome(world, state, spec, result) {
     location: spec.location,
     locationKey: spec.cityKey,
     winnerFaction: pWon ? player : spec.enemySide.faction,
-    attacker: { faction: spec.playerSide.faction, officer: spec.playerSide.officerName, troops: pRem },
-    defender: { faction: spec.enemySide.faction, officer: spec.enemySide.officerName, troops: eRem },
+    terrain: spec.terrain,
+    ...(events.find(({ kind }) => kind === "capture") ? { occupied: events.find(({ kind }) => kind === "capture").faction } : {}),
+    attacker: { faction: spec.playerSide.faction, officer: spec.playerSide.officerName,
+      troopType: spec.playerSide.troopType, troops: spec.playerSide.troops },
+    defender: { faction: spec.enemySide.faction, officer: spec.enemySide.officerName,
+      troopType: spec.enemySide.troopType, troops: spec.enemySide.troops },
     factors: [
       `战场地形：${COMBAT_WIDTH_V8[spec.terrain]?.name || "平野"}`,
       result.stanceLabel || "正阵交锋",
@@ -466,12 +470,21 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
   const ctx = canvas.getContext("2d");
   const W = 720;
   const H = 360;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = window.matchMedia("(max-width: 640px)").matches ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = W * dpr;
   canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const terrain = spec.terrain || "plain";
+  const landscape = new Image();
+  landscape.src = new URL("../assets/century-battlefield.webp", import.meta.url);
+  const formations = new Image();
+  formations.src = new URL("../assets/battle-formations.webp", import.meta.url);
+  const formationFrames = {
+    infantry: [29, 126, 567, 428],
+    cavalry: [647, 28, 561, 555],
+    navy: [7, 654, 610, 503],
+  };
   const pElite = spec.playerSide.eliteUnit ? ELITE_UNITS_V7[spec.playerSide.eliteUnit] : null;
   const eElite = spec.enemySide.eliteUnit ? ELITE_UNITS_V7[spec.enemySide.eliteUnit] : null;
   const pTr = trainingTierFor(spec.playerSide.training ?? 52);
@@ -531,6 +544,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       y: lanes[i],
       icon: pIcon,
       color: spec.playerSide.color,
+      type: spec.playerSide.troopType,
       elite: Boolean(pElite),
     });
     sim.squads.push({
@@ -540,6 +554,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       y: lanes[i],
       icon: eIcon,
       color: spec.enemySide.color,
+      type: spec.enemySide.troopType,
       elite: Boolean(eElite),
     });
   }
@@ -816,9 +831,25 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+    const scenic = landscape.naturalWidth > 0;
+    if (scenic) {
+      const [col, row] = isSiege ? [0, 0] : terrain === "river" ? [1, 0] : terrain === "pass" ? [0, 1] : [1, 1];
+      const cellW = landscape.naturalWidth / 2;
+      const cellH = landscape.naturalHeight / 2;
+      const visibleH = Math.min(cellH - 2, cellW * H / W);
+      ctx.drawImage(landscape, col * cellW + 1, row * cellH + (cellH - visibleH) * .65, cellW - 2, visibleH, 0, 0, W, H);
+      const light = ctx.createLinearGradient(0, 0, 0, H);
+      light.addColorStop(0, "#1a211b69");
+      light.addColorStop(.55, "#171e171a");
+      light.addColorStop(1, "#191b15b5");
+      ctx.fillStyle = light;
+      ctx.fillRect(0, 0, W, H);
+      canvas.dataset.art = isSiege ? "siege" : terrain;
+    }
 
     // Terrain-specific tactical geography
     ctx.save();
+    if (scenic) ctx.globalAlpha = .26;
     if (terrain === "pass") {
       // Narrow mountain pass canyon cliffs (visually enforcing combat width!)
       ctx.fillStyle = "rgba(18, 13, 10, 0.86)";
@@ -869,7 +900,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const wx = playerIsAttacker ? 535 : 185;
       const wallRatio = sim.wall / Math.max(1, sim.wallMax);
       ctx.save();
-      ctx.fillStyle = wallRatio > 0 ? "rgba(130, 114, 92, 0.85)" : "rgba(92, 62, 48, 0.42)";
+      ctx.fillStyle = wallRatio > 0 ? "rgba(130, 114, 92, 0.55)" : "rgba(92, 62, 48, 0.42)";
       ctx.fillRect(wx - 12, 42, 24, H - 84);
       ctx.strokeStyle = wallRatio > 0 ? "#d9c298" : "#ff6b4a";
       ctx.lineWidth = 2;
@@ -924,18 +955,22 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       ctx.ellipse(sx, sy + 14, 20, 7, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      const size = (42 + 14 * frac) * (.76 + sy / (H * 2));
+      if (formations.naturalWidth) {
+        const frame = formationFrames[sq.type] || formationFrames.infantry;
+        ctx.save();
+        ctx.translate(sx, sy + 9);
+        if (sq.side === "enemy") ctx.scale(-1, 1);
+        const unitHeight = size * frame[3] / frame[2];
+        ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
+        ctx.restore();
+        canvas.dataset.formations = "painted";
+      } else {
+        ctx.textAlign = "center";
+        ctx.fillText(sq.icon, sx, sy);
+      }
       ctx.fillStyle = sq.color;
-      ctx.strokeStyle = sq.elite ? "#ffe074" : "rgba(255,244,218,0.85)";
-      ctx.lineWidth = sq.elite ? 2.4 : 1.5;
-      ctx.beginPath();
-      ctx.roundRect(sx - 18, sy - 14, 36, 26, 6);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.font = "14px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(sq.icon, sx, sy - 1);
+      ctx.fillRect(sx - 11, sy + 9, 22, 3);
 
       ctx.fillStyle = "rgba(12,10,8,0.75)";
       ctx.fillRect(sx - 16, sy + 15, 32, 4);
