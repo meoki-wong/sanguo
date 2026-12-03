@@ -1,9 +1,9 @@
-import { cityNameV2, formatCalendar } from "./constants.js";
+import { cityNameV2, formatCalendar, isHostileV2 } from "./constants.js";
 import { advanceDekad } from "./engine.js";
 import { estimateFactionEconomy } from "./court.js";
 import {
-  campaignRoutes, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, mobilizeJiangxiaReserve,
-  negotiateJiangxiaPeace, orderedFronts, pickCouncilHeir, preparationDekads, readCouncilReceipt, recordCouncilEnding, recoveryPolicies,
+  campaignRoutes, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, jiangxiaPeaceIssue, mobilizeJiangxiaReserve,
+  negotiateJiangxiaPeace, orderedFronts, pickCouncilHeir, readCouncilReceipt, recordCouncilEnding, recoveryPolicies,
   resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
 } from "./national-council.js";
 
@@ -86,13 +86,12 @@ export function createCouncilDesk(world, api) {
     const stock = state.factions[state.player];
     const balance = councilBalance(state);
     const economy = estimateFactionEconomy(state, state.player);
-    const prepare = Math.max(0, preparationDekads - state.turn);
     const opening = state.year === 208 && state.player === "liu" && port.owner === state.player;
     if (opening) {
       const title = data.route ? campaignRoutes[data.route.kind].label : "江夏立足 · 208";
-      const forces = state.armies.filter((unit) => unit.targetCity === key && unit.faction !== state.player);
+      const forces = state.armies.filter((unit) => unit.targetCity === key && unit.stance !== "retreat" && isHostileV2(state, state.player, unit.faction));
       const row = card(title, desc("守城 " + port.troops + " 兵 · 城粮 " + port.foodReserve + "% · 治安 " + port.publicOrder
-        + " · " + (forces.length ? forces.length + " 支外军在途或接战" : prepare ? "还可整备 " + prepare + " 旬" : "暂无外军逼近")));
+        + " · " + (forces.length ? forces.length + " 支敌军在途或接战" : "暂无敌军逼近")));
       row.classList.add("national-hero");
       content.append(row);
       if (!data.route) {
@@ -106,13 +105,16 @@ export function createCouncilDesk(world, api) {
             (current) => startJiangxiaRoute(world, current, proposedRoute), "方略已执行。", () => { proposedRoute = undefined; }), "primary")] : [])));
       } else {
         const aid = data.aid;
+        const issue = data.route.kind === "conserve" ? jiangxiaPeaceIssue(state) : "";
+        const peaceButton = button("遣使议和", "peace", () => mutate(negotiateJiangxiaPeace, "停战已签。"));
+        peaceButton.disabled = Boolean(issue);
         content.append(card("战役进展", desc(data.route.secured !== null ? "江夏已稳，可结卷或安排后续交班。"
           : "已守 " + (state.turn - data.route.turn) + " 旬 · 立足要求至少 18 旬、连续三个月安定。"),
         ...(aid ? [desc(({ march: "援军在途", stationed: "援军已并入江夏", fulfilled: "聘援条款已结清", default: "吴方因欠粮终止条款", failed: "援军未到" })[aid.phase]
           + " · 待付 " + aid.remaining * 4 + " 粮")] : []),
         ...(data.route.kind === "conserve" ? [group(
           button("召回军府预备兵", "recall-reserve", () => mutate(mobilizeJiangxiaReserve, "预备兵已归城。")),
-          button("遣使议和", "peace", () => mutate(negotiateJiangxiaPeace, "停战已签。")))] : [])));
+          peaceButton), desc(data.route.truce > state.turn ? "停战尚余 " + (data.route.truce - state.turn) + " 旬" : issue || "议和需 24 钱与 12 粮。")] : [])));
       }
     }
     const policy = data.policy;
@@ -121,7 +123,6 @@ export function createCouncilDesk(world, api) {
       desc("国库 " + stock.treasury + " 钱 · 国粮 " + stock.grain + " 石"
         + (balance ? " · 本月余 " + balance.coins + " 钱 / " + balance.grain + " 粮" : "")),
       desc("月度净收 " + signed(economy.netTreasury) + " 钱 / " + signed(economy.netGrain) + " 粮，已计军饷与工程用工"),
-      ...(!opening && prepare > 0 ? [desc("开局整备尚余 " + prepare + " 旬，可以兴工、编练或布置后勤。")] : []),
       group(button(policy ? "调整方略" : "制定方略", "policy", () => select("policy"), "primary"),
         button("推进一旬", "advance", () => leave(api.advance)),
         button("地图定位", "locate-brief", () => leave(api.locate, opening ? key : Object.values(state.cities).find(({ owner }) => owner === state.player)?.key)))));
@@ -179,9 +180,11 @@ export function createCouncilDesk(world, api) {
         button("阅知", "read", () => mutate((value) => readCouncilReceipt(value, row.id), "已阅。"))),
       ...(rows.length > 1 ? [desc("其余 " + (rows.length - 1) + " 份待阅")] : [])));
     else content.append(card("暂无新增待决", desc("已授权事务随推演执行。")));
-    if (state.cities.jiangxia?.owner === state.player && state.council.route?.kind === "conserve" && !state.council.route.truce) {
-      content.append(card("保军议和", desc("开局满六旬并解围后，可用 24 钱与 12 粮换取十八旬停战。"),
-        button("发出议案", "peace", () => mutate(negotiateJiangxiaPeace, "停战条款已生效。"))));
+    if (state.cities.jiangxia?.owner === state.player && state.council.route?.kind === "conserve" && !(state.council.route.truce > state.turn)) {
+      const issue = jiangxiaPeaceIssue(state);
+      const offer = button("发出议案", "peace", () => mutate(negotiateJiangxiaPeace, "停战条款已生效。"));
+      offer.disabled = Boolean(issue);
+      content.append(card("保军议和", desc(issue || "交付 24 钱与 12 粮，换取二十四旬停战。"), offer));
     }
     const works = Object.keys(state.council.transitions);
     const key = works.includes(focusCity) ? focusCity : works[0];

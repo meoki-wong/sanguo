@@ -76,7 +76,7 @@ def main_route(browser, url, width, height, route="alliance"):
     shared["fit"](page, "#national-dialog")
     tap(desk.locator("[data-national-close]"))
     for turn in range(1, 43):
-        if route == "conserve" and state["turn"] >= 6 and not state["council"]["route"].get("truce") and "jiangxia" not in state["sieges"]:
+        if route == "conserve" and not state["council"]["route"].get("truce") and "jiangxia" not in state["sieges"]:
             tap(opener)
             tap(action("peace"))
             assert save(page)["council"]["route"]["truce"]
@@ -85,9 +85,9 @@ def main_route(browser, url, width, height, route="alliance"):
         tap(page.locator("#advance-dekad"))
         state = save(page)
         assert state["turn"] == turn
-        if turn <= 9:
-            assert not state["sieges"]
-            assert not any(army["stance"] == "attack" for army in state["armies"])
+        if route == "conserve" and state["council"]["route"].get("truce", 0) > turn:
+            assert not any(army["stance"] == "attack" and army["faction"] == "cao" and army["targetCity"] == "jiangxia"
+                           for army in state["armies"])
         if state["council"]["route"]["secured"]:
             break
     assert state["council"]["route"]["secured"]
@@ -135,6 +135,24 @@ def recruitment(browser, url, width, height):
     assert not errors, errors
     context.close()
     print(width, height, "地图募兵、三旬编练入伍、未受敌时急募关闭", flush=True)
+
+
+def expedition(browser, url):
+    fixture = make_state("""
+      const scenario=createGameV2(world,208,'liu',{council:true});
+      Object.assign(scenario.cities.jiangling,{troops:4400,training:82,morale:86,troopType:'navy'});
+      Object.assign(scenario.cities.jiangxia,{troops:1000,training:47});
+      console.log(JSON.stringify(scenario));
+    """)
+    context, page, tap, errors = playing(browser, url, 390, 844, fixture)
+    tap(page.locator("#advance-dekad"))
+    state = save(page)
+    assert state["turn"] == 1
+    assert any(a["faction"] == "cao" and a["targetCity"] == "jiangxia" for a in state["armies"])
+    assert any(e["kind"] == "council-invasion" and e["city"] == "jiangxia" for e in state["council"]["receipts"])
+    assert not errors, errors
+    context.close()
+    print("备战充足时江夏首旬收到真实来敌与军报", flush=True)
 
 
 def battlefield(browser, url, width, height):
@@ -193,6 +211,7 @@ def run(address):
             battlefield(browser, address, width, height)
         main_route(browser, address, 1440, 900, "defense")
         main_route(browser, address, 390, 844, "conserve")
+        expedition(browser, address)
         migration(browser, address)
         context, page, tap, errors = playing(browser, address, 320, 440)
         tap(page.locator("#mob-nav-cabinet"))

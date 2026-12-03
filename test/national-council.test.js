@@ -9,7 +9,8 @@ import {
   drillCityTroops, estimateFactionEconomy, forecastDispatch, previewCityRecruit, recruitCityTroops, serializeStateV2,
   setTaxLevel, upgradeCityBuilding,
 } from "../dist/v2/engine.js";
-import { campaignMarchGrain, expeditionGarrison } from "../dist/v2/constants.js";
+import { campaignMarchGrain, expeditionGarrison, WEATHER_CATALOG } from "../dist/v2/constants.js";
+import { assessExpedition } from "../dist/v2/expedition.js";
 import {
   chooseRecovery, handOverCouncil, issueCouncilPlan, negotiateJiangxiaPeace, pickCouncilHeir,
   recordCouncilEnding, registerCouncilTransfers, resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
@@ -29,7 +30,7 @@ for (const route of ["alliance", "defense", "conserve"]) {
       assert.equal(state.factions.wu.treasury - original.factions.wu.treasury, 16);
     }
     while (state.turn < 42 && state.outcome === "ongoing" && state.council.route.secured === null) {
-      if (route === "conserve" && !state.council.route.truce && state.turn >= 6 && !state.sieges.jiangxia) {
+      if (route === "conserve" && !state.council.route.truce && !state.sieges.jiangxia) {
         const grain = state.factions.cao.grain;
         state = negotiateJiangxiaPeace(state);
         assert.equal(state.factions.cao.grain, grain + 12);
@@ -39,8 +40,7 @@ for (const route of ["alliance", "defense", "conserve"]) {
     }
     assert.equal(state.cities.jiangxia.owner, "liu");
     assert.ok(state.council.route.secured >= 18);
-    assert.ok(state.council.receipts.some(({ kind }) => kind === "council-mobilizing"));
-    assert.equal(state.council.receipts.some(({ kind }) => kind === "council-invasion"), route !== "conserve");
+    if (route === "conserve") assert.ok(state.council.receipts.some(({ kind, turn }) => kind === "council-peace" && turn === 0));
     if (route === "alliance") {
       assert.equal(state.council.aid.phase, "fulfilled");
       assert.equal(state.council.receipts.filter(({ kind }) => kind === "council-aid-paid").length, 3);
@@ -66,6 +66,7 @@ test("two front orders contend for actual treasury and transport under the same 
     const commander = availableOfficersInCity(state, site.key, state.player)[0];
     if (!target || !commander) continue;
     state.cities[site.key].troops = 4400;
+    state.cities[target].troops = 850;
     state = createCorps(world, state, { name: "战区 " + site.name, commanderKey: commander.key, cityKeys: [site.key],
       mission: "conquer_city", targetCity: target });
     fronts.push(state.corps.at(-1).id);
@@ -87,25 +88,49 @@ test("two front orders contend for actual treasury and transport under the same 
   }
 });
 
-test("the campaign gives Jiangxia a full planning season before a real hostile dispatch", () => {
-  let state = issueCouncilPlan(opening(), "defend");
-  for (let turn = 1; turn <= 9; turn++) {
-    state = advanceDekad(world, state);
-    assert.equal(state.armies.filter(({ stance }) => stance === "attack").length, 0, "旬 " + turn);
-    assert.equal(Object.keys(state.sieges).length, 0);
-  }
-  assert.equal(state.council.stores.jiangxia, 30);
-  assert.ok(state.council.receipts.some(({ kind, turn }) => kind === "council-mobilizing" && turn === 3));
-  const mobilized = advanceDekad(world, state);
-  assert.ok(mobilized.armies.some(({ faction, targetCity }) => faction === "cao" && targetCity === "jiangxia"));
-  assert.ok(mobilized.council.receipts.some(({ kind, turn }) => kind === "council-invasion" && turn === 10));
-  assert.equal(previewCityRecruit(state, "jiangxia", "liu", { mode: "emergency" }).ok, false);
+test("Jiangxia is attacked in the first dekad if the frontier is ready, and a late grain deficit still stops the attack", () => {
+  const quiet = advanceDekad(world, issueCouncilPlan(opening(), "defend"));
+  const attackingJiangxia = ({ faction, targetCity, stance }) => faction === "cao" && targetCity === "jiangxia" && stance === "attack";
+  assert.equal(quiet.armies.some(attackingJiangxia), false);
+  assert.equal(quiet.council.stores.jiangxia, 10);
+  assert.equal(previewCityRecruit(quiet, "jiangxia", "liu", { mode: "emergency" }).ok, false);
+
+  const mobilizing = opening();
+  Object.assign(mobilizing.cities.jiangling, { troops: 4400, training: 82, morale: 86, troopType: "navy" });
+  Object.assign(mobilizing.cities.jiangxia, { troops: 1000, training: 47 });
+  const mobilized = advanceDekad(world, mobilizing);
+  assert.ok(mobilized.armies.some(attackingJiangxia));
+  assert.ok(mobilized.council.receipts.some(({ kind, turn }) => kind === "council-invasion" && turn === 1));
+  const exhausted = structuredClone(mobilizing);
+  exhausted.turn = 41;
+  exhausted.factions.cao.grain = 0;
+  assert.equal(advanceDekad(world, exhausted).armies.some(attackingJiangxia), false);
+  const prepared = advanceDekad(world, { ...mobilizing, turn: 41 });
+  assert.ok(prepared.armies.some(attackingJiangxia));
+
   const emergency = previewCityRecruit(mobilized, "jiangxia", "liu", { mode: "emergency" });
   assert.ok(emergency.ok);
   const enlisted = recruitCityTroops(world, mobilized, "jiangxia", { mode: "emergency" });
   assert.equal(enlisted.cities.jiangxia.troops, mobilized.cities.jiangxia.troops);
   assert.equal(enlisted.cities.jiangxia.publicOrder, mobilized.cities.jiangxia.publicOrder - 14);
   assert.equal(enlisted.cities.jiangxia.recruitment.remaining, 1);
+});
+
+test("expedition readiness changes with water, weather, morale, defenses and diplomacy", () => {
+  const state = opening();
+  Object.assign(state.cities.jiangling, { troops: 3300, training: 66, morale: 80, troopType: "navy" });
+  Object.assign(state.cities.jiangxia, { troops: 1750, training: 50 });
+  const officer = availableOfficersInCity(state, "jiangling", "cao")[0];
+  const departure = { from: "jiangling", to: "jiangxia", troops: 2100, officer };
+  const fleet = assessExpedition(world, state, departure);
+  assert.ok(fleet.ready);
+  const land = assessExpedition(world, { ...state, weather: WEATHER_CATALOG.winter[0] }, { ...departure, troopType: "infantry" });
+  assert.ok(land.forecast.grainCost > fleet.forecast.grainCost);
+  assert.ok(land.advantage < fleet.advantage);
+  state.cities.jiangling.morale = 35;
+  assert.match(assessExpedition(world, state, departure).reasons.join(","), /军心/);
+  state.treaties.push({ kind: "truce", sides: ["cao", "liu"], expires: 18 });
+  assert.match(assessExpedition(world, state, departure).reasons[0], /停战/);
 });
 
 test("enlistment charges once and competes with construction before recruits can garrison a city", () => {

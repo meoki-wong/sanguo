@@ -11,10 +11,6 @@ import {
 import { enactDecree, evaluateDeal, proposeDeal } from "./systems.js";
 import { recruitWanderingOfficer } from "./arts.js";
 import { setSupplyLink } from "./theater.js";
-import { preparationDekads } from "./national-council.js";
-
-export const OPENING_DEV_DEKADS = preparationDekads;
-
 function ministerMeta(state, officeId, fallbackTitle) {
   const bonuses = computeCourtBonuses(state, state.player);
   const off = bonuses.holders?.[officeId] || null;

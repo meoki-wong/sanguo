@@ -9,7 +9,7 @@ import {
 import {
   AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, COMBAT_WIDTH_V8, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
   EMPEROR_EDICTS_V3, GOVERNOR_DIRECTIVES, MIN_DISPATCH_TROOPS,
-  OPENING_DEV_DEKADS, PRESTIGE_RANKS_V4, RECRUIT_MODES_V8, REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7,
+  PRESTIGE_RANKS_V4, RECRUIT_MODES_V8, REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7,
   TACTICAL_COMMANDS_V7, TACTICAL_STANCES_V8, TAX_LEVELS_V4, TREASURES_V6, activateFactionDoctrine, activeTreaty,
   adoptReform, annexVassal, appointCourtOffice, appointOfficer, appointRegionalGovernor,
   approveAllCabinet, approveCabinetProposal, armyEtaDekads, assignCityEliteUnit, assignCityToCorps,
@@ -38,6 +38,7 @@ import {
   tacticalStanceBonus, trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "./engine.js";
 import { importCouncilSave, quarterlyBackupSlot } from "./save-migration.js";
+import { assessExpedition } from "./expedition.js";
 import { renderBattleScene } from "../battle-scene.js";
 
 const SAVE_SLOTS_KEY = "jinglue-sanguo:v6:slots";
@@ -320,13 +321,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const crownTxt = holdsEmp && holdsSeal ? " · 👑奉天子·💎传国玺"
       : holdsEmp ? " · 👑奉天子"
         : holdsSeal ? " · 💎传国玺" : "";
-    const devLeft = Math.max(0, OPENING_DEV_DEKADS - (state.turn || 0));
-    const phaseTag = state.threeKingdoms?.triggered ? " · 👑三足鼎立" : devLeft > 0 ? ` · 🌱蓄势余${devLeft}旬` : "";
+    const phaseTag = state.threeKingdoms?.triggered ? " · 👑三足鼎立" : "";
 
     const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
     const isMedium = typeof window !== "undefined" && window.innerWidth <= 1320;
     $("v2-date").textContent = isCompact
-      ? `${cal.year}年${cal.month}月${cal.dekadName} · ${rp.prestigeRank?.title || rp.current.title}${devLeft > 0 ? ` 🌱${devLeft}` : ""}`.trim()
+      ? `${cal.year}年${cal.month}月${cal.dekadName} · ${rp.prestigeRank?.title || rp.current.title}`.trim()
       : isMedium
         ? `${cal.label}（${fName}·${rp.prestigeRank?.title || rp.current.title}${crownTxt}${phaseTag}）`
         : `${era.title} · ${cal.label}（${fName} · ${rp.prestigeRank?.title || rp.current.title}${crownTxt}${phaseTag}）`;
@@ -901,7 +901,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       }) : { ok: false, reason: "请选择出兵目标城池。" };
 
       const canSend = draftInfo && draftInfo.avail.length > 0 && draftInfo.maxSend >= MIN_DISPATCH_TROOPS && dispatchDraft.to;
-      const fc = canSend ? forecastDispatch(world, state, {
+      const manualPlan = canSend ? assessExpedition(world, state, {
         from: cityKey,
         to: dispatchDraft.to,
         troops: dispatchDraft.troops,
@@ -909,6 +909,14 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         officer: dispatchDraft.officer,
         formation: dispatchDraft.formation,
       }) : null;
+      const fc = manualPlan?.forecast;
+      const smartPlan = smartPrev.ok && !smartPrev.forecast.isFriendlyDest ? assessExpedition(world, state, {
+        from: cityKey, to: dispatchDraft.to, troops: smartPrev.troops, officer: smartPrev.officer,
+        troopType: city.troopType, formation: smartPrev.formation,
+      }) : null;
+      const readiness = (plan) => plan?.forecast.ok && !plan.forecast.isFriendlyDest
+        ? plan.ready ? `出兵条件有利 · 另宜留 ${plan.reserve} 石续饷` : "宜暂缓 · " + plan.reasons.slice(0, 2).join("、")
+        : "";
       const depChoices = draftInfo.avail.filter((o) => o.key !== dispatchDraft.officer);
       const selectedForm = FORMATIONS_V2[dispatchDraft.formation] || FORMATIONS_V2.heyi;
       const targetCityObj = dispatchDraft.to ? state.cities[dispatchDraft.to] : null;
@@ -941,6 +949,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           ${smartPrev.ok ? `
             <div class="v2-forecast-line ${smartPrev.forecast.counter.relation}">
               自动择将：<strong>${esc(smartPrev.officer.name)}</strong>${smartPrev.deputy ? ` + 副将 <strong>${esc(smartPrev.deputy.name)}</strong>` : ""} · <strong>${smartPrev.troops.toLocaleString()} 人</strong> · ${smartPrev.forecast.dekads} 旬抵达 · 耗粮 ${smartPrev.forecast.grainCost} 石
+              ${smartPlan ? `<br>${esc(readiness(smartPlan))}` : ""}
             </div>` : `<div class="v2-forecast-line countered">${esc(smartPrev.reason || "暂不可出征")}</div>`}
           <button type="button" class="v2-btn primary" id="btn-smart-dispatch" ${smartPrev.ok ? "" : "disabled"}>
             ${isFriendlyTarget ? "🛡️ 委任将领驰援" : "⚡ 委任将领出征"}
@@ -997,6 +1006,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
                 <div class="v2-forecast-line ${fc.counter.relation}">
                   🛣️ 约 <strong>${fc.dekads} 旬</strong> 抵达 · 耗粮 <strong id="dispatch-grain-val">${fc.grainCost} 石</strong> · ${TERRAIN_LABELS[fc.terrain]}
                   ${fc.counter.label ? `<br>⚔️ ${esc(fc.counter.label)}` : ""}
+                  ${readiness(manualPlan) ? `<br>${esc(readiness(manualPlan))}` : ""}
                 </div>` : `<div class="v2-forecast-line countered">${esc(fc.reason)}</div>`) : ""}
               <button type="button" class="v2-btn secondary" id="btn-dispatch" ${canSend && fc?.ok ? "" : "disabled"}>
                 ${fc?.isFriendlyDest ? "🛡️ 手动誓师驰援" : "⚔️ 手动誓师出征"}
@@ -1392,7 +1402,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const valNode = $("dispatch-troops-val");
       if (valNode) valNode.textContent = `${dispatchDraft.troops.toLocaleString()} 人`;
       const grainNode = $("dispatch-grain-val");
-      if (grainNode) grainNode.textContent = `${Math.max(4, Math.ceil(dispatchDraft.troops / 220) * 2)} 石`;
+      if (grainNode) {
+        const quote = forecastDispatch(world, getState(), { ...dispatchDraft, from: cityKey });
+        if (quote.ok) grainNode.textContent = `${quote.grainCost} 石`;
+      }
     });
     $("dispatch-troops")?.addEventListener("change", () => renderInspector(getState()));
 

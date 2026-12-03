@@ -16,13 +16,12 @@ export const recoveryPolicies = {
 export const campaignRoutes = {
   alliance: { label: "结盟守江", text: "支付 16 钱聘援。吴军从柴桑向江夏开拔，在江夏享有 24 旬通行权。援军到达后每月须付 4 粮，累计三次。" },
   defense: { label: "自筹固守", text: "支出 12 钱和 18 粮，在江夏先备足城粮、安抚守军。既有驻军和将领继续守城，后续补给由本方承担。" },
-  conserve: { label: "保军议和", text: "停止前移部分江夏守军，留作军府预备。适时可重新入城，府库得以保存；曹军仍会试探江夏。" },
+  conserve: { label: "保军议和", text: "部分江夏守军留作军府预备，必要时可以召回。守备与城粮充足时，可付钱粮换取停战。" },
 };
 export const rivalObjectives = {
   pressure: "争夺边城", reserve: "保境积粮", bargain: "稳住外交",
 };
 export const councilVersion = 1;
-export const preparationDekads = 9;
 const own = (state, key) => state.cities[key]?.owner === state.player;
 const primaryPlot = (state) => state.year === 208 && state.player === "liu";
 const held = (state, faction = state.player) => Object.values(state.cities).filter((city) => city.owner === faction);
@@ -37,7 +36,7 @@ export function enableCouncil(state) {
   return { ...state, council: {
     version: councilVersion, opened: state.turn, policy: null, fronts: {}, transitions: {}, factions: {}, rivals: {},
     receipts: [], month: null, crisis: null, aid: null, reserves: 0, stores: {}, rule: { generation: 1, ruler: null, heir: null, stable: 0 },
-    initialCities: held(state).length, route: null, pressureSent: [], victories: [], continued: false,
+    initialCities: held(state).length, route: null, victories: [], continued: false,
   } };
 }
 
@@ -167,12 +166,12 @@ function paid(state, money, grain, faction = state.player) {
   return true;
 }
 
-function launch(world, state, from, route, troops, stance, name) {
+function launchAid(world, state, from, route, troops, name) {
   const city = state.cities[from];
-  const reserve = campaignMarchGrain(troops, computeMarchDekads(world, route, city.troopType, state.weather), stance === "reinforce");
+  const reserve = campaignMarchGrain(troops, computeMarchDekads(world, route, city.troopType, state.weather), true, state.weather);
   if (city.troops < troops + expeditionGarrison(state, city) || !paid(state, 0, reserve, city.owner)) return null;
   city.troops -= troops;
-  const army = createArmyRecord(world, state, { faction: city.owner, from, route, troops, stance,
+  const army = createArmyRecord(world, state, { faction: city.owner, from, route, troops, stance: "reinforce",
     escortName: name, troopType: city.troopType });
   state.armies.push(army);
   return army;
@@ -194,7 +193,7 @@ export function startJiangxiaRoute(world, state, route) {
     next.treaties.push({ kind: "alliance", sides: ["liu", "wu"], expires: next.turn + 24 });
     const path = findRoadPath(world, next, "wu", "chaisang", "jiangxia", { allowEnemyEnd: false });
     const troops = Math.min(780, home.troops - expeditionGarrison(next, home));
-    const army = path && troops >= 350 && launch(world, next, "chaisang", path, troops, "reinforce", "柴桑援军");
+    const army = path && troops >= 350 && launchAid(world, next, "chaisang", path, troops, "柴桑援军");
     if (!army) throw new Error("柴桑缺兵粮或江道阻隔，吴援暂不可调用。");
     data.aid = { partner: "wu", city: "jiangxia", army: army.id, phase: "march", troops, due: null, remaining: 3 };
     report(next, null, "council-aid", "jiangxia", "江东签署通行与偿粮条款。柴桑援军已扣除驻兵、军粮，正沿江驰援。");
@@ -220,19 +219,26 @@ export function mobilizeJiangxiaReserve(state) {
   return next;
 }
 
+export function jiangxiaPeaceIssue(state) {
+  if (!own(state, "jiangxia") || state.council?.route?.kind !== "conserve" || !isHostileV2(state, "liu", "cao")) return "当前无法向曹军议和。";
+  const city = state.cities.jiangxia;
+  if (state.sieges.jiangxia) return "江夏被围，须先保住防线再谈。";
+  if (city.troops < 1000 || city.foodReserve < 25) return "先稳住江夏守备并补足城粮，才有议和筹码。";
+  if (state.factions.liu.treasury < 24 || state.factions.liu.grain < 12) return "停战议案需实际交付 24 钱、12 粮。";
+  return "";
+}
+
 export function negotiateJiangxiaPeace(state) {
-  if (!own(state, "jiangxia") || state.council?.route?.kind !== "conserve" || state.turn < state.council.route.turn + 6
-    || state.sieges.jiangxia || !isHostileV2(state, "liu", "cao")) {
-    throw new Error("先在江夏稳住六旬，解围后方可遣使议和。");
-  }
+  const issue = jiangxiaPeaceIssue(state);
+  if (issue) throw new Error(issue);
   const next = structuredClone(state);
   if (!paid(next, 24, 12)) throw new Error("停战议案需实际交付 24 钱、12 粮。");
   next.factions.cao.treasury += 24;
   next.factions.cao.grain += 12;
-  const until = state.turn + 18;
+  const until = state.turn + 24;
   next.treaties.push({ kind: "truce", sides: ["cao", "liu"], expires: until });
   next.council.route.truce = until;
-  report(next, null, "council-peace", "jiangxia", "荆襄前线签下十八旬停战，24 钱与 12 粮已经交付。");
+  report(next, null, "council-peace", "jiangxia", "荆襄前线签下二十四旬停战，24 钱与 12 粮已经交付。");
   return next;
 }
 
@@ -246,9 +252,10 @@ export function councilEmergencySupply(world, state, events) {
     threatened.foodReserve = clamp(threatened.foodReserve + 26, 0, 100);
     report(state, events, "council-provisions", threatened.key, cityNameV2(world, threatened.key) + "启用预储在城内的 10 粮。");
   }
-  const openingStock = primaryPlot(state) && state.turn <= preparationDekads && state.turn % 3 === 0;
+  const borderStock = primaryPlot(state) && cityByKey(world, "jiangxia")?.links.some((key) =>
+    isHostileV2(state, state.player, state.cities[key]?.owner));
   const staging = held(state).filter(({ key }) => !state.sieges[key] && (stores[key] ?? 0) < 30
-    && ((openingStock && key === "jiangxia") || state.armies.some(({ targetCity, faction, stance }) =>
+    && ((borderStock && key === "jiangxia") || state.armies.some(({ targetCity, faction, stance }) =>
       targetCity === key && isHostileV2(state, state.player, faction) && stance !== "retreat")))
     .sort((a, b) => a.foodReserve - b.foodReserve)[0];
   if (!staging) return state;
@@ -277,32 +284,10 @@ export function councilArrival(state, army, destination, events) {
   return true;
 }
 
-export function prepareCouncilCampaign(world, state, events) {
-  if (!state.council || !primaryPlot(state) || !own(state, "jiangxia") || !isHostileV2(state, "cao", "liu")) return;
-  if (state.turn === 3) {
-    report(state, events, "council-mobilizing", "jiangxia", "荆襄传来整军消息。江夏尚有六旬可备粮、募兵或议和。");
-  }
-  if (state.turn <= preparationDekads || state.turn > 23) return;
-  const episode = state.turn < 18 ? 1 : 2;
-  if (state.council.pressureSent.includes(episode) || !isHostileV2(state, "cao", "liu")) return;
-  const approaching = state.armies.some((army) => army.faction === "cao" && army.targetCity === "jiangxia" && army.troops > 450);
-  if (approaching) return;
-  const bases = ["jiangling", "xiangyang", "xinye"].filter((key) => state.cities[key]?.owner === "cao");
-  for (const key of bases) {
-    const path = findRoadPath(world, state, "cao", key, "jiangxia");
-    const troops = Math.min(episode === 1 ? 880 : 1170, state.cities[key].troops - expeditionGarrison(state, state.cities[key]));
-    if (!path || troops < 450) continue;
-    if (!launch(world, state, key, path, troops, "attack", "荆襄前军")) continue;
-    state.council.pressureSent.push(episode);
-    report(state, events, "council-invasion", "jiangxia", "荆襄军从" + cityNameV2(world, key) + "出兵，沿官道逼近江夏。", true);
-    break;
-  }
-}
-
-export function allowCaoOffensive(state, faction, target) {
-  // The two mobile detachments in this opening are dispatched by the campaign.
-  // Other theatres continue to follow ordinary faction AI.
-  return !(state.council && primaryPlot(state) && faction === "cao" && target === "jiangxia" && state.turn <= 24);
+export function recordCouncilOffensive(world, state, army, events) {
+  if (!state.council || !own(state, army.targetCity)) return;
+  report(state, events, "council-invasion", army.targetCity, state.factions[army.faction].name + "从"
+    + cityNameV2(world, army.from) + "发兵 " + army.troops + " 人，正赶往" + cityNameV2(world, army.targetCity) + "。", true);
 }
 
 export function registerCouncilTransfers(world, before, next, events) {
@@ -509,7 +494,6 @@ export function validateCouncil(state) {
     || row.policy !== null && !validPlan(row.policy) || !plain(row.fronts) || !plain(row.transitions) || !plain(row.rivals)
     || !plain(row.factions) || !plain(row.rule) || !plain(row.stores) || !integer(row.rule.generation, 1, 1000) || !integer(row.rule.stable, 0, 18)
     || !integer(row.initialCities, 1, Object.keys(state.cities).length) || !integer(row.reserves, 0, 500)
-    || !Array.isArray(row.pressureSent) || !row.pressureSent.every((value) => [1, 2].includes(value))
     || !Array.isArray(row.receipts) || row.receipts.length > 60 || !Array.isArray(row.victories) || row.victories.length > 12) return false;
   const city = (key) => has(state.cities, key);
   const faction = (key) => has(state.factions, key);

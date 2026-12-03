@@ -6,6 +6,7 @@ import {
   computeMarchDekads, createArmyRecord, factionNameV2, findRoadPath, forecastDispatch, isHostileV2,
 } from "./constants.js";
 import { authorizedRecruitment, canDispatchColumn } from "./national-council.js";
+import { assessExpedition } from "./expedition.js";
 import {
   CITY_BUILDINGS_V4, buildingBuildDekads, buildingUpgradeCost, cityTierInfo,
   computeCourtBonuses, computeRegionalGovernorBonus, ensureV4State, upgradeCityBuilding,
@@ -764,9 +765,23 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
   const deputy = (allowDeputy && avail.length >= 2) ? avail[1] : null;
   const maxSend = Math.max(0, (fromCity.troops || 0) - expeditionGarrison(state, fromCity));
   const troops = clamp(Math.round(maxSend * (stance === "reinforce" ? 0.65 : 0.78)), MIN_DISPATCH_TROOPS, Math.min(2800, maxSend));
-  if (state.council) grainCost = campaignMarchGrain(troops,
-    computeMarchDekads(world, route, fromCity.troopType, state.weather, off), stance === "reinforce");
-  if (troops < MIN_DISPATCH_TROOPS || !canDispatchColumn(state) || (state.factions[player]?.grain ?? 0) < grainCost) return null;
+  const toCity = state.cities[toCityKey];
+  const formation = stance === "reinforce" ? "changshe" : (toCity?.wall >= 300 ? "chongche" : "heyi");
+  if (state.council && stance === "attack") {
+    const plan = assessExpedition(world, state, { from: fromCity.key, to: toCityKey, troops, officer: off, formation });
+    if (!plan.ready) {
+      corps.lastStatus = "暂缓出兵 · " + plan.reasons[0];
+      return null;
+    }
+    grainCost = plan.forecast.grainCost;
+  } else if (state.council) {
+    grainCost = campaignMarchGrain(troops,
+      computeMarchDekads(world, route, fromCity.troopType, state.weather, off, formation), true, state.weather);
+  }
+  if (troops < MIN_DISPATCH_TROOPS || !canDispatchColumn(state) || (state.factions[player]?.grain ?? 0) < grainCost) {
+    if (state.council) corps.lastStatus = "暂缓出兵 · 全国粮草或调度额度不足";
+    return null;
+  }
 
   fromCity.troops -= troops;
   state.factions[player].grain -= grainCost;
@@ -776,8 +791,6 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
     clearOfficerCityRole(state, deputy.key);
     deputy.city = null;
   }
-  const toCity = state.cities[toCityKey];
-  const formation = stance === "reinforce" ? "changshe" : (toCity?.wall >= 300 ? "chongche" : "heyi");
   const siegeStance = (toCity && toCity.wall > toCity.wallMax * 0.65 && fromCity.troopType !== "siege") ? "surround" : "storm";
   const army = createArmyRecord(world, state, {
     faction: player,
@@ -819,7 +832,7 @@ function sendCorpsConvoy(world, state, corps, donor, to, troops, detail, events)
   const route = findRoadPath(world, state, player, donor.key, to, { allowEnemyEnd: false });
   if (!route) return;
   const grain = state.council
-    ? campaignMarchGrain(troops, computeMarchDekads(world, route, donor.troopType, state.weather, null, "changshe"), true)
+    ? campaignMarchGrain(troops, computeMarchDekads(world, route, donor.troopType, state.weather, null, "changshe"), true, state.weather)
     : 6;
   const account = state.factions[player];
   if (account.grain < (state.council ? grain : 10)) return;
@@ -991,8 +1004,9 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
           } else if (!launchOptions.length) {
             corps.lastStatus = ongoingAtk.length
               ? `⚔️ 主力正围攻/进军「${cityNameV2(world, primaryStrike)}」`
-              : "🐎 辖城蓄兵集结中（满 900 兵即出击）";
+              : "辖城集结，尚无可出击的兵力或路线";
           } else if (ongoingAtk.length < 3 && (combinedReady >= (strikeCity?.troops || 1000) * 0.45 || launchOptions[0].sendAmt >= 650)) {
+            corps.lastStatus = "辖区暂无空闲武将可领兵";
             let launchedCount = 0;
             for (const opt of launchOptions) {
               if (corpsArmies.length + launchedCount >= maxCorpsArmies) break;
@@ -1008,9 +1022,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
                 dispatchedThisTurn = true;
               }
             }
-            corps.lastStatus = launchedCount > 0
-              ? `⚔️ 已发兵 ${launchedCount} 路攻打「${cityNameV2(world, primaryStrike)}」`
-              : "⚠️ 辖区暂无空闲武将可领兵，请输送武将";
+            if (launchedCount > 0) corps.lastStatus = `已发兵 ${launchedCount} 路攻打「${cityNameV2(world, primaryStrike)}」`;
           } else if (ongoingAtk.length) {
             corps.lastStatus = `⚔️ 主力正围攻/进军「${cityNameV2(world, primaryStrike)}」`;
           } else {
@@ -1063,12 +1075,11 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
           if (best) {
             const grainCost = Math.max(6, Math.ceil(best.sendAmt / 260) * 2 * Math.max(1, best.route.length - 1));
             if (fac.grain >= grainCost) {
+              corps.lastStatus = "辖区暂无空闲武将可领兵";
               const army = launchCorpsArmy(world, state, corps, best.city, best.target.key, "attack", best.route, grainCost, events);
               if (army) {
                 corps.lastStatus = `⚔️ 正在征讨攻打「${cityNameV2(world, best.target.key)}」`;
                 dispatchedThisTurn = true;
-              } else {
-                corps.lastStatus = "⚠️ 辖区暂无空闲武将，请输送武将";
               }
             }
           } else {

@@ -9,7 +9,7 @@ import {
 import {
   AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, COMBAT_WIDTH_V8, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
   EMPEROR_EDICTS_V3, FACTION_DOCTRINES_V6, GOVERNOR_DIRECTIVES, HERO_PORTRAIT_FILES,
-  HISTORICAL_EVENTS_V3, OFFICER_ARCHETYPES_V6, OPENING_DEV_DEKADS, PRESTIGE_RANKS_V4,
+  HISTORICAL_EVENTS_V3, OFFICER_ARCHETYPES_V6, PRESTIGE_RANKS_V4,
   RECRUIT_MODES_V8, REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7, TACTICAL_COMMANDS_V7,
   TACTICAL_STANCES_V8, TAX_LEVELS_V4, TRAINING_TIERS_V8,
   TREASURES_V6, WANDERING_HEROES_V3, activateFactionDoctrine, activeTreaty, adoptReform,
@@ -1023,28 +1023,24 @@ test("4.0 军机处中枢奏折建议、朱批准奏/留中/一键全批与重�
   assert.ok(autoSt.events.some((e) => e.text.includes("军机自动")));
 });
 
-test("4.0 开局 9 旬农商休养蓄势期 AI 行为、突发事件节流与旧档向上兼容", () => {
-  assert.equal(OPENING_DEV_DEKADS, 9);
+test("4.0 AI 开局发展农商、突发事件节流与旧档向上兼容", () => {
   let st = createGameV2(world, 199, "cao");
   const initialAiDev = Object.values(st.cities)
     .filter((c) => c.owner !== "cao")
     .reduce((sum, c) => sum + c.buildings.farm + c.buildings.market + c.buildings.workshop + c.buildings.academy, 0);
 
   let triggeredEvents = 0;
-  for (let i = 0; i < OPENING_DEV_DEKADS; i += 1) {
+  for (let i = 0; i < 9; i += 1) {
     st = advanceDekad(world, st);
     if (st.pendingEvent) {
       triggeredEvents += 1;
       st = resolveEventChoice(world, st, st.pendingEvent.choices[0].id);
     }
   }
-  const aiOffensiveInOpening = st.armies.filter((a) => a.faction !== "cao" && a.stance === "attack");
-  assert.equal(aiOffensiveInOpening.length, 0, "开局 9 旬休养蓄势期内 AI 不主动发起跨境进攻");
-
   const devAfter9 = Object.values(st.cities)
     .filter((c) => c.owner !== "cao")
     .reduce((sum, c) => sum + c.buildings.farm + c.buildings.market + c.buildings.workshop + c.buildings.academy + (c.construction ? 1 : 0), 0);
-  assert.ok(devAfter9 > initialAiDev, "休养蓄势期内 AI 真实花钱兴建郡国农商基建");
+  assert.ok(devAfter9 > initialAiDev, "AI 真实花钱兴建郡国农商基建");
 
   // Advance after turn 9 through turn 18 & verify dilemma event throttling
   for (let i = 0; i < 9; i += 1) {

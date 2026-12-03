@@ -799,7 +799,7 @@ export function forecastDispatch(world, state, { from, to, troops, troopType, of
   const offObj = typeof officer === "string" ? state.officers[officer] : officer;
   const dekads = computeMarchDekads(world, route, type, state.weather, offObj, resolvedForm);
   const grainCost = state.council
-    ? campaignMarchGrain(troops || MIN_DISPATCH_TROOPS, dekads, isFriendlyDest)
+    ? campaignMarchGrain(troops || MIN_DISPATCH_TROOPS, dekads, isFriendlyDest, state.weather)
     : Math.max(4, Math.ceil((troops || MIN_DISPATCH_TROOPS) / 220) * 2);
   const terrain = roadTerrain(route[route.length - 2], to);
   const counter = isFriendlyDest
@@ -820,8 +820,9 @@ export function forecastDispatch(world, state, { from, to, troops, troopType, of
   };
 }
 
-export function campaignMarchGrain(troops, march, friendly = false) {
-  return Math.max(6, Math.ceil(troops / 190) * 2 + Math.ceil(troops / 550) * (march + (friendly ? 0 : 2)));
+export function campaignMarchGrain(troops, march, friendly = false, weather) {
+  const rations = Math.ceil(troops / 550) * (march + (friendly ? 0 : 2));
+  return Math.max(6, Math.ceil(troops / 190) * 2 + Math.ceil(rations * (weather?.grainMult ?? 1)));
 }
 
 export function expeditionGarrison(state, city) {

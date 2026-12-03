@@ -82,7 +82,7 @@ export function processSupplyLinksMonthly(world, state, events = []) {
     if (surplus < 300 || !canDispatchColumn(state)) continue;
     const sendAmt = Math.min(650, surplus);
     const grainCost = state.council
-      ? campaignMarchGrain(sendAmt, computeMarchDekads(world, route, rear.troopType, state.weather, null, "changshe"), true)
+      ? campaignMarchGrain(sendAmt, computeMarchDekads(world, route, rear.troopType, state.weather, null, "changshe"), true, state.weather)
       : Math.max(4, Math.ceil(sendAmt / 220) * 2);
     if (fac.grain < grainCost) continue;
 

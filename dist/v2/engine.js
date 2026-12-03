@@ -12,6 +12,7 @@ import {
   troopCounterEffect,
 } from "./constants.js";
 import { officerMeta } from "../traits.js";
+import { assessExpedition } from "./expedition.js";
 import {
   ensurePhase2State, evaluateBondBonus, hasDecree, planAiPhase2Dekad, resolveFortsOnMove,
 } from "./systems.js";
@@ -35,7 +36,7 @@ import {
   tickCityConstructions, upgradeCityBuilding,
 } from "./court.js";
 import {
-  OPENING_DEV_DEKADS, approveAllRecommended, buildCabinetBriefings,
+  approveAllRecommended, buildCabinetBriefings,
   dismissCabinetProposal, executeCabinetProposal, refreshCabinetInbox, runAutoGovernanceMonthly,
   setAutoGovernance,
 } from "./cabinet.js";
@@ -82,7 +83,7 @@ import {
   tacticalStanceBonus, tickCityManpowerAndTrainingMonthly, trainingTierFor,
 } from "./warfare.js";
 import {
-  allowCaoOffensive, canDispatchColumn, councilArrival, councilEmergencySupply, enableCouncil, fundCouncilWork, orderedFronts, prepareCouncilCampaign, registerCouncilTransfers,
+  canDispatchColumn, councilArrival, councilEmergencySupply, enableCouncil, fundCouncilWork, orderedFronts, recordCouncilOffensive, registerCouncilTransfers,
   setCouncilRivals, settleCouncilAdministration, settleCouncilStory, validateCouncil,
 } from "./national-council.js";
 
@@ -119,7 +120,7 @@ export {
   prestigeRankForFaction, setTaxLevel, upgradeCityBuilding,
 } from "./court.js";
 export {
-  OPENING_DEV_DEKADS, buildCabinetBriefings, dismissCabinetProposal, refreshCabinetInbox,
+  buildCabinetBriefings, dismissCabinetProposal, refreshCabinetInbox,
   setAutoGovernance,
 } from "./cabinet.js";
 export {
@@ -1678,7 +1679,7 @@ function applyMonthlyGovernance(world, state, events) {
   });
 }
 
-function planAiDekad(world, state) {
+function planAiDekad(world, state, events) {
   const diff = DIFFICULTY_MODES[state.difficulty || "standard"];
   const factions = Object.keys(state.factions).filter((fk) => fk !== state.player);
 
@@ -1700,7 +1701,7 @@ function planAiDekad(world, state) {
     }
 
     // 0. AI infrastructure development (farm/market/academy/workshop)
-    const devCadence = state.turn <= OPENING_DEV_DEKADS ? 2 : 3;
+    const devCadence = account.grain < 120 || account.treasury < 110 ? 2 : 3;
     if ((state.turn + hashStr(fk)) % devCadence === 0 && (state.factions[fk]?.treasury ?? 0) >= 48) {
       const econ = estimateFactionEconomy(state, fk);
       const track = econ.netGrain < 45 || state.factions[fk].grain < 120 ? "farm"
@@ -1768,7 +1769,7 @@ function planAiDekad(world, state) {
       if (helper && helperOff && account.grain >= 14) {
         const troops = clamp(Math.round((helper.troops - (state.council ? expeditionGarrison(state, helper) : 450)) * 0.65), 400, 1600);
         const distance = state.council ? computeMarchDekads(world, [helper.key, cryCity.key], helper.troopType, state.weather, helperOff, "changshe") : 0;
-        const grain = state.council ? campaignMarchGrain(troops, distance, true) : 10;
+        const grain = state.council ? campaignMarchGrain(troops, distance, true, state.weather) : 10;
         if (account.grain < grain) continue;
         helper.troops -= troops;
         if (helper.commander === helperOff.key) helper.commander = null;
@@ -1793,59 +1794,50 @@ function planAiDekad(world, state) {
     }
     if (dispatchedThisTurn) continue;
 
-    // 3. Opportunistic AI border offensive shaped by ruler personality (wait out opening dev phase)
-    if (state.turn <= OPENING_DEV_DEKADS) continue;
-    if (((state.turn + hashStr(fk)) % (aggMult > 1.1 ? 2 : 3)) !== 0) continue;
-    if (account.grain < 28) continue;
-
+    // 3. Compare viable expeditions after accounting for defended cities and marching supply.
     let bestAttack = null;
     for (const c of ownedCities) {
-      if (state.sieges[c.key] || c.troops < 1750) continue;
+      if (state.sieges[c.key]) continue;
+      const troops = Math.min(3400, Math.round((c.troops - expeditionGarrison(state, c)) * .83));
+      if (troops < MIN_DISPATCH_TROOPS) continue;
       const off = availableOfficersInCity(state, c.key, fk)[0];
       if (!off) continue;
       for (const nbKey of cityByKey(world, c.key).links) {
         const target = state.cities[nbKey];
         if (!target || !isHostileV2(state, fk, target.owner)) continue;
-        if (!allowCaoOffensive(state, fk, target.key)) continue;
-        if (state.council && (state.sieges[target.key] || myArmies.some((army) => army.targetCity === target.key))) continue;
-        const useType = pers.preferTroop && (hashStr(`${fk}:${state.turn}`) % 3 === 0) ? pers.preferTroop : c.troopType;
-        const troops = clamp(Math.round((c.troops - (state.council ? expeditionGarrison(state, c) : 450)) * 0.83), 500, state.council ? 3400 : 1900);
-        const forecast = state.council && forecastDispatch(world, state, { from: c.key, to: target.key, troops, troopType: useType, officer: off, formation: pers.formation });
-        const cost = forecast ? forecast.grainCost : Math.max(6, Math.ceil(troops / 240));
-        if (forecast && (!forecast.ok || account.grain - cost < 30)) continue;
-        const powerGap = forecast
-          ? troops * aggMult * trainingTierFor(c.training).mult * forecast.counter.mult
-            - target.troops * trainingTierFor(target.training).mult * (1 + target.wall / Math.max(1, target.wallMax) * .28)
-          : (c.troops - 450) * aggMult - target.troops * 0.92;
-        const margin = state.council && (posture === "pressure" || target.wall <= target.wallMax * .45) ? 110 : 250;
-        if (powerGap < margin) continue;
-        const score = powerGap + (target.owner === state.player ? (state.coalitionAlertLevel > 0 ? 280 : 120) : 0);
+        if (state.sieges[target.key] || myArmies.some((army) => army.targetCity === target.key && army.stance !== "retreat")) continue;
+        const plan = assessExpedition(world, state, { from: c.key, to: target.key, troops, troopType: c.troopType,
+          officer: off, formation: pers.formation, initiative: aggMult });
+        if (!plan.ready) continue;
+        const score = plan.advantage - plan.forecast.dekads * .025
+          + (target.owner === state.player && state.coalitionAlertLevel > 0 ? .1 : 0);
         if (!bestAttack || score > bestAttack.score) {
-          bestAttack = { from: c, to: target, off, score, troops, useType, cost };
+          bestAttack = { from: c, to: target, off, score, troops, forecast: plan.forecast };
         }
       }
     }
 
     if (bestAttack) {
-      const troops = state.council ? bestAttack.troops : clamp(Math.round((bestAttack.from.troops - 450) * 0.65), 500, 1900);
+      const { troops, forecast } = bestAttack;
       bestAttack.from.troops -= troops;
       if (bestAttack.from.commander === bestAttack.off.key) bestAttack.from.commander = null;
       if (bestAttack.from.governor === bestAttack.off.key) bestAttack.from.governor = null;
       bestAttack.off.city = null;
-      account.grain -= state.council ? bestAttack.cost : Math.max(6, Math.ceil(troops / 240));
+      account.grain -= forecast.grainCost;
       const army = createArmyRecord(world, state, {
         faction: fk,
         from: bestAttack.from.key,
-        route: [bestAttack.from.key, bestAttack.to.key],
+        route: forecast.route,
         officerKey: bestAttack.off.key,
         troops,
-        troopType: bestAttack.useType,
+        troopType: bestAttack.from.troopType,
         stance: "attack",
         siegeStance: bestAttack.to.wall > 320 ? "storm" : "surround",
         formation: pers.formation || "heyi",
       });
       bestAttack.off.armyId = army.id;
       state.armies.push(army);
+      recordCouncilOffensive(world, state, army, events);
     }
   }
 }
@@ -1894,9 +1886,8 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
 
   if (!skipAi) {
     setCouncilRivals(next, rivalOrders);
-    planAiDekad(world, next);
+    planAiDekad(world, next, events);
     planAiPhase2Dekad(world, next);
-    prepareCouncilCampaign(world, next, events);
   }
   if (!skipCorps) {
     if (next.council?.policy) {
