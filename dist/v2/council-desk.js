@@ -1,8 +1,9 @@
 import { cityNameV2, formatCalendar } from "./constants.js";
 import { advanceDekad } from "./engine.js";
+import { estimateFactionEconomy } from "./court.js";
 import {
   campaignRoutes, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, mobilizeJiangxiaReserve,
-  negotiateJiangxiaPeace, orderedFronts, pickCouncilHeir, readCouncilReceipt, recordCouncilEnding, recoveryPolicies,
+  negotiateJiangxiaPeace, orderedFronts, pickCouncilHeir, preparationDekads, readCouncilReceipt, recordCouncilEnding, recoveryPolicies,
   resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
 } from "./national-council.js";
 
@@ -84,12 +85,14 @@ export function createCouncilDesk(world, api) {
     const port = state.cities[key];
     const stock = state.factions[state.player];
     const balance = councilBalance(state);
+    const economy = estimateFactionEconomy(state, state.player);
+    const prepare = Math.max(0, preparationDekads - state.turn);
     const opening = state.year === 208 && state.player === "liu" && port.owner === state.player;
     if (opening) {
       const title = data.route ? campaignRoutes[data.route.kind].label : "江夏立足 · 208";
       const forces = state.armies.filter((unit) => unit.targetCity === key && unit.faction !== state.player);
       const row = card(title, desc("守城 " + port.troops + " 兵 · 城粮 " + port.foodReserve + "% · 治安 " + port.publicOrder
-        + " · " + (forces.length ? forces.length + " 支外军在途或接战" : "暂无外军逼近")));
+        + " · " + (forces.length ? forces.length + " 支外军在途或接战" : prepare ? "还可整备 " + prepare + " 旬" : "暂无外军逼近")));
       row.classList.add("national-hero");
       content.append(row);
       if (!data.route) {
@@ -113,9 +116,12 @@ export function createCouncilDesk(world, api) {
       }
     }
     const policy = data.policy;
+    const signed = (n) => (n > 0 ? "+" : "") + n;
     content.append(card(policy ? councilPresets[policy.objective].label : "全国方略待颁",
       desc("国库 " + stock.treasury + " 钱 · 国粮 " + stock.grain + " 石"
         + (balance ? " · 本月余 " + balance.coins + " 钱 / " + balance.grain + " 粮" : "")),
+      desc("月度净收 " + signed(economy.netTreasury) + " 钱 / " + signed(economy.netGrain) + " 粮，已计军饷与工程用工"),
+      ...(!opening && prepare > 0 ? [desc("开局整备尚余 " + prepare + " 旬，可以兴工、编练或布置后勤。")] : []),
       group(button(policy ? "调整方略" : "制定方略", "policy", () => select("policy"), "primary"),
         button("推进一旬", "advance", () => leave(api.advance)),
         button("地图定位", "locate-brief", () => leave(api.locate, opening ? key : Object.values(state.cities).find(({ owner }) => owner === state.player)?.key)))));
@@ -150,7 +156,10 @@ export function createCouncilDesk(world, api) {
               for (let i = 0; i < 3 && next.outcome === "ongoing"; i++) next = advanceDekad(world, next);
               const stock = next.factions[next.player];
               const limited = Object.values(next.council.month?.lines ?? {}).filter(({ constrained }) => constrained).length;
-              return stock.treasury + " 钱 / " + stock.grain + " 粮，" + limited + " 项拨付受限";
+              const ownCities = Object.values(next.cities).filter(({ owner }) => owner === next.player);
+              const troops = ownCities.reduce((sum, city) => sum + city.troops, 0);
+              const recruits = ownCities.reduce((sum, city) => sum + (city.recruitment?.amount ?? 0), 0);
+              return stock.treasury + " 钱 / " + stock.grain + " 粮 · 驻军 " + troops + " · 编练 " + recruits + " · 拨付受限 " + limited + " 项";
             };
             comparison = [settle(state), settle(issueCouncilPlan(state, limitDraft.objective, limitDraft))];
             render();

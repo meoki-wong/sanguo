@@ -798,7 +798,9 @@ export function forecastDispatch(world, state, { from, to, troops, troopType, of
   const resolvedForm = FORMATIONS_V2[formation] ? formation : "heyi";
   const offObj = typeof officer === "string" ? state.officers[officer] : officer;
   const dekads = computeMarchDekads(world, route, type, state.weather, offObj, resolvedForm);
-  const grainCost = Math.max(4, Math.ceil((troops || MIN_DISPATCH_TROOPS) / 220) * 2);
+  const grainCost = state.council
+    ? campaignMarchGrain(troops || MIN_DISPATCH_TROOPS, dekads, isFriendlyDest)
+    : Math.max(4, Math.ceil((troops || MIN_DISPATCH_TROOPS) / 220) * 2);
   const terrain = roadTerrain(route[route.length - 2], to);
   const counter = isFriendlyDest
     ? { mult: 1, label: "增援己方", relation: "neutral" }
@@ -816,6 +818,15 @@ export function forecastDispatch(world, state, { from, to, troops, troopType, of
     targetTroops: toCity.troops,
     targetTroopType: toCity.troopType,
   };
+}
+
+export function campaignMarchGrain(troops, march, friendly = false) {
+  return Math.max(6, Math.ceil(troops / 190) * 2 + Math.ceil(troops / 550) * (march + (friendly ? 0 : 2)));
+}
+
+export function expeditionGarrison(state, city) {
+  if (!state.council) return MIN_GARRISON_LEAVE;
+  return Math.max(MIN_GARRISON_LEAVE, state.sieges?.[city.key] ? 750 : 480, Math.round(city.wallMax * .65));
 }
 
 export function createArmyRecord(world, state, {

@@ -1,9 +1,9 @@
 // 经略三国 5.0 — 军团都督委任 / 地方州牧委任 / 极简一键出征 / 地方直接征兵
 
 import {
-  CITY_POLICIES, FORMATIONS_V2, MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE,
+  CITY_POLICIES, FORMATIONS_V2, MIN_DISPATCH_TROOPS, NATIONAL_DECREES_V2, campaignMarchGrain, expeditionGarrison,
   activeTreaty, availableOfficersInCity, cityByKey, cityNameV2, clamp,
-  createArmyRecord, factionNameV2, findRoadPath, forecastDispatch, isHostileV2,
+  computeMarchDekads, createArmyRecord, factionNameV2, findRoadPath, forecastDispatch, isHostileV2,
 } from "./constants.js";
 import { authorizedRecruitment, canDispatchColumn } from "./national-council.js";
 import {
@@ -13,6 +13,7 @@ import {
 import {
   RECRUIT_MODES_V8, blendTraining, cityManpowerStats, drillCityTroops, ensureV8State, trainingTierFor,
 } from "./warfare.js";
+import { computeReformBonuses } from "./reforms.js";
 
 export const CORPS_MISSIONS = {
   conquer_city: {
@@ -102,13 +103,17 @@ function relocateIdleOfficer(state, officerKey, destCityKey, { makeCommanderIfEm
 }
 
 /**
- * 预览城池立即征兵的数量、壮丁消耗、训练度稀释与可行性（支持 regular 常规募兵 / emergency 紧急拉夫）
+ * 预览征募的数量、耗费和编练期限，委任使用同一套规则。
  */
 export function previewCityRecruit(state, cityKey, actorFaction = state?.player, { mode = "regular" } = {}) {
   const mSpec = RECRUIT_MODES_V8[mode] || RECRUIT_MODES_V8.regular;
   const city = state?.cities?.[cityKey];
-  const goldCost = mSpec.goldCost;
-  const grainCost = mSpec.grainCost;
+  const campaign = Boolean(state?.council);
+  const emergency = mSpec.id === "emergency";
+  const dekads = campaign ? (emergency ? 1 : 3) : 0;
+  const goldCost = campaign && emergency ? 25 : mSpec.goldCost;
+  const grainCost = campaign && emergency ? 21 : mSpec.grainCost;
+  const orderDrop = campaign && emergency ? 14 : mSpec.orderDrop;
   if (!city || city.owner !== actorFaction) {
     return { ok: false, reason: "仅可于己方城池征募新兵。", goldCost, grainCost, amount: 0, cap: 0, manpower: 0, newTraining: 50 };
   }
@@ -118,9 +123,18 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player,
   const mpStats = cityManpowerStats(state, city);
   const curManpower = Number.isFinite(city.manpower) ? city.manpower : Math.round(mpStats.max * 0.72);
   const curTraining = Number.isFinite(city.training) ? city.training : 50;
+  const blocked = (reason) => ({ ok: false, reason, goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining });
 
   if (state.sieges?.[cityKey]) {
     return { ok: false, reason: "城池正遭敌军围困，无法开营募兵。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
+  }
+  if (campaign && city.recruitment) return blocked("本城已有一批新兵在编练。");
+  if (campaign && city.construction) return blocked("本城正在施工，待竣工后方可重新征募。");
+  if (campaign && emergency) {
+    if (state.turn - (city.emergencyRecruitAt ?? -12) < 12) return blocked("本城急募后须休养十二旬。");
+    const threatened = state.armies.some((army) => army.targetCity === cityKey && army.troops > 0
+      && ["attack", "besiege", "engaged"].includes(army.stance) && isHostileV2(state, actorFaction, army.faction));
+    if (!threatened) return blocked("急募仅在敌军已向本城出动时开放。");
   }
   const missing = Math.max(0, cap - (city.troops || 0));
   if (missing <= 0) {
@@ -130,16 +144,20 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player,
     return { ok: false, reason: "本城可征壮丁枯竭（<80），须先扩建「农垦田庄」或休养生息恢复人口。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
   }
   const order = Number.isFinite(city.publicOrder) ? city.publicOrder : 78;
-  if (order < (mode === "emergency" ? 20 : 30)) {
+  if (order < (campaign ? (emergency ? 55 : 42) : (emergency ? 20 : 30))) {
     return { ok: false, reason: "本城治安过低，强行征兵恐生民变。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
   }
   const gov = city.governor ? state.officers?.[city.governor] : null;
   const govBonus = 1 + ((gov?.governance ?? 55) - 55) * 0.004;
   const court = computeCourtBonuses(state, actorFaction);
   const regGov = computeRegionalGovernorBonus(state, city);
+  const standingArmy = state.decrees?.[actorFaction]?.includes("standing_army") ? 1 + NATIONAL_DECREES_V2.standing_army.recruitMult : 1;
+  const policy = CITY_POLICIES[city.policy] ?? CITY_POLICIES.balanced;
+  const capacity = campaign ? Math.min(1, order / 78) * (1 + (policy.recruitRate - 1) * .3)
+    * standingArmy * computeReformBonuses(state, actorFaction).recruitMult : 1;
   const rawAmt = Math.round(
-    (340 + (b.workshop || 0) * 65 + (tier.level - 1) * 45)
-    * mSpec.amountMult * govBonus * court.recruitMult * regGov.recruitMult,
+    (campaign ? 145 + (b.workshop || 0) * 22 + (tier.level - 1) * 24 : 340 + (b.workshop || 0) * 65 + (tier.level - 1) * 45)
+    * mSpec.amountMult * govBonus * court.recruitMult * regGov.recruitMult * capacity,
   );
   const amount = Math.min(missing, curManpower, Math.max(80, rawAmt), authorizedRecruitment(state, actorFaction));
   if (amount <= 0) return { ok: false, reason: "本月委任征募额度已用完。", goldCost, grainCost, amount, cap, manpower: curManpower, newTraining: curTraining };
@@ -149,7 +167,45 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player,
   if (!fac || fac.treasury < goldCost || fac.grain < grainCost) {
     return { ok: false, reason: `${mSpec.name}需国库 ${goldCost} 钱、军粮 ${grainCost} 石。`, goldCost, grainCost, amount, cap, manpower: curManpower, newTraining };
   }
-  return { ok: true, reason: "", mode: mSpec.id, goldCost, grainCost, orderDrop: mSpec.orderDrop, amount, cap, manpower: curManpower, recruitTraining, newTraining };
+  return { ok: true, reason: "", mode: mSpec.id, goldCost, grainCost, orderDrop, amount, cap, manpower: curManpower, recruitTraining, newTraining, dekads };
+}
+
+export function applyCityRecruitment(state, city, prev) {
+  const fac = state.factions[city.owner];
+  fac.treasury -= prev.goldCost;
+  fac.grain -= prev.grainCost;
+  city.manpower = Math.max(0, (city.manpower ?? prev.manpower) - prev.amount);
+  city.publicOrder = clamp((city.publicOrder ?? 78) - prev.orderDrop, 0, 100);
+  if (prev.dekads > 0) {
+    city.recruitment = { faction: city.owner, amount: prev.amount, training: prev.recruitTraining, cap: prev.cap, orderedAt: state.turn, remaining: prev.dekads };
+    if (prev.mode === "emergency") city.emergencyRecruitAt = state.turn;
+  } else {
+    city.training = prev.newTraining;
+    city.troops += prev.amount;
+  }
+}
+
+export function tickCityRecruitment(world, state, events) {
+  for (const city of Object.values(state.cities)) {
+    const levy = city.recruitment;
+    if (!levy) continue;
+    if (city.owner !== levy.faction) {
+      delete city.recruitment;
+      if (levy.faction === state.player) events.push({ turn: state.turn, kind: "order", city: city.key, faction: levy.faction,
+        text: cityNameV2(world, city.key) + "易手，在编新兵散去。" });
+      continue;
+    }
+    if (state.turn <= levy.orderedAt || state.sieges[city.key]) continue;
+    levy.remaining -= 1;
+    if (levy.remaining > 0) continue;
+    delete city.recruitment;
+    const joined = Math.min(levy.amount, Math.max(0, levy.cap - city.troops));
+    city.manpower = Math.min(city.manpowerMax, city.manpower + levy.amount - joined);
+    city.training = blendTraining(city.troops, city.training, joined, levy.training);
+    city.troops += joined;
+    if (city.owner === state.player) events.push({ turn: state.turn, kind: "order", city: city.key, faction: city.owner,
+      text: cityNameV2(world, city.key) + "完成编练，" + joined + " 人入伍" + (joined < levy.amount ? "，其余壮丁归籍。" : "。") });
+  }
 }
 
 /**
@@ -161,14 +217,8 @@ export function recruitCityTroops(world, state, cityKey, { actorFaction = state.
   if (!prev.ok) throw new Error(prev.reason);
 
   const city = next.cities[cityKey];
-  const fac = next.factions[actorFaction];
   const mSpec = RECRUIT_MODES_V8[mode] || RECRUIT_MODES_V8.regular;
-  fac.treasury -= prev.goldCost;
-  fac.grain -= prev.grainCost;
-  city.training = prev.newTraining;
-  city.troops += prev.amount;
-  city.manpower = Math.max(0, (city.manpower ?? prev.manpower) - prev.amount);
-  city.publicOrder = clamp((Number.isFinite(city.publicOrder) ? city.publicOrder : 78) - (prev.orderDrop ?? 3), 0, 100);
+  applyCityRecruitment(next, city, prev);
 
   if (!silent && actorFaction === next.player) {
     const trTier = trainingTierFor(city.training);
@@ -178,7 +228,8 @@ export function recruitCityTroops(world, state, cityKey, { actorFaction = state.
       faction: actorFaction,
       city: cityKey,
       pos: cityByKey(world, cityKey)?.position,
-      text: `${mSpec.icon} ${mSpec.name}：「${cityNameV2(world, cityKey)}」征壮丁 +${prev.amount.toLocaleString()} 人（训练度 ${city.training}·${trTier.name}，治安 -${prev.orderDrop}）。`,
+      text: prev.dekads ? `${cityNameV2(world, cityKey)}征募 ${prev.amount} 人，${prev.dekads} 旬后编入守军，治安 −${prev.orderDrop}。`
+        : `${mSpec.icon} ${mSpec.name}：「${cityNameV2(world, cityKey)}」征壮丁 +${prev.amount.toLocaleString()} 人（训练度 ${city.training}·${trTier.name}，治安 -${prev.orderDrop}）。`,
     };
     next.events = [...(next.events || []), ev].slice(-80);
     next.lastTurnEvents = [ev];
@@ -195,9 +246,10 @@ export function previewSmartDispatch(world, state, { from, to, troopRatio = 0.65
   if (!fromCity || !toCity || fromCity.owner !== state.player || from === to) {
     return { ok: false, reason: "请选择有效出发地与目标城池。" };
   }
-  const maxSend = Math.max(0, (fromCity.troops || 0) - MIN_GARRISON_LEAVE);
+  const garrison = expeditionGarrison(state, fromCity);
+  const maxSend = Math.max(0, (fromCity.troops || 0) - garrison);
   if (maxSend < MIN_DISPATCH_TROOPS) {
-    return { ok: false, reason: `驻军需至少保留 ${MIN_GARRISON_LEAVE} 留守，当前余兵不足出征。` };
+    return { ok: false, reason: `驻军需至少保留 ${garrison} 留守，当前余兵不足出征。` };
   }
   const avail = availableOfficersInCity(state, from, state.player)
     .slice()
@@ -710,8 +762,10 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
   const off = avail[0];
   if (!off) return null;
   const deputy = (allowDeputy && avail.length >= 2) ? avail[1] : null;
-  const maxSend = Math.max(0, (fromCity.troops || 0) - MIN_GARRISON_LEAVE);
+  const maxSend = Math.max(0, (fromCity.troops || 0) - expeditionGarrison(state, fromCity));
   const troops = clamp(Math.round(maxSend * (stance === "reinforce" ? 0.65 : 0.78)), MIN_DISPATCH_TROOPS, Math.min(2800, maxSend));
+  if (state.council) grainCost = campaignMarchGrain(troops,
+    computeMarchDekads(world, route, fromCity.troopType, state.weather, off), stance === "reinforce");
   if (troops < MIN_DISPATCH_TROOPS || !canDispatchColumn(state) || (state.factions[player]?.grain ?? 0) < grainCost) return null;
 
   fromCity.troops -= troops;
@@ -759,6 +813,26 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
 /**
  * 玩家委任军团每旬自主推演：统筹将领调度、受围驰援、攻城克敌与后勤输血
  */
+function sendCorpsConvoy(world, state, corps, donor, to, troops, detail, events) {
+  if (!canDispatchColumn(state) || donor.troops - troops < expeditionGarrison(state, donor)) return;
+  const { player } = state;
+  const route = findRoadPath(world, state, player, donor.key, to, { allowEnemyEnd: false });
+  if (!route) return;
+  const grain = state.council
+    ? campaignMarchGrain(troops, computeMarchDekads(world, route, donor.troopType, state.weather, null, "changshe"), true)
+    : 6;
+  const account = state.factions[player];
+  if (account.grain < (state.council ? grain : 10)) return;
+  donor.troops -= troops;
+  account.grain -= grain;
+  state.armies.push(createArmyRecord(world, state, {
+    faction: player, corpsId: corps.id, from: donor.key, route, escortName: corps.name + detail,
+    troops, troopType: donor.troopType, stance: "reinforce", formation: "changshe",
+  }));
+  events.push({ turn: state.turn, kind: "order", faction: player, city: to,
+    text: `【${corps.name}】${cityNameV2(world, donor.key)}拨 ${troops} 兵、${grain} 粮前往${cityNameV2(world, to)}。` });
+}
+
 export function runPlayerCorpsDekad(world, state, events = [], only = null) {
   const player = state?.player;
   const fac = state?.factions?.[player];
@@ -833,7 +907,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
     let dispatchedThisTurn = false;
 
     // B2. Auto-recruit inside corps cities if mission is offensive and troops are low
-    if (corps.allowRecruit !== false && (corps.mission === "conquer_city" || corps.mission === "conquer_faction") && fac.treasury >= 52 && fac.grain >= 40) {
+    if (!state.council && corps.allowRecruit !== false && (corps.mission === "conquer_city" || corps.mission === "conquer_faction") && fac.treasury >= 52 && fac.grain >= 40) {
       const lowCity = corps.cities
         .map((ck) => state.cities[ck])
         .filter((c) => c && !state.sieges?.[c.key] && c.troops < 1450)
@@ -841,12 +915,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
       if (lowCity) {
         const recPrev = previewCityRecruit(state, lowCity.key, player);
         if (recPrev.ok) {
-          fac.treasury -= recPrev.goldCost;
-          fac.grain -= recPrev.grainCost;
-          lowCity.training = recPrev.newTraining;
-          lowCity.troops += recPrev.amount;
-          lowCity.manpower = Math.max(0, (lowCity.manpower ?? recPrev.manpower) - recPrev.amount);
-          lowCity.publicOrder = clamp((Number.isFinite(lowCity.publicOrder) ? lowCity.publicOrder : 78) - 2, 0, 100);
+          applyCityRecruitment(state, lowCity, { ...recPrev, orderDrop: 2 });
         }
       }
     }
@@ -905,7 +974,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
             if (!c || state.sieges?.[ck] || c.troops < 900) continue;
             const resolved = resolveCorpsAttackRoute(world, state, ck, tKey);
             if (!resolved) continue;
-            const sendAmt = Math.min(2800, Math.round((c.troops - MIN_GARRISON_LEAVE) * 0.78));
+            const sendAmt = Math.min(2800, Math.round((c.troops - expeditionGarrison(state, c)) * 0.78));
             if (sendAmt < MIN_DISPATCH_TROOPS) continue;
             launchOptions.push({ city: c, route: resolved.route, strikeKey: resolved.strikeKey, sendAmt });
           }
@@ -954,31 +1023,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
                 .filter((c) => c && c.key !== spearhead && !state.sieges?.[c.key] && c.troops >= 1300)
                 .sort((a, b) => b.troops - a.troops)
                 .find((c) => findRoadPath(world, state, player, c.key, spearhead, { allowEnemyEnd: false }));
-              if (donor && canDispatchColumn(state) && fac.grain >= 10) {
-                const route = findRoadPath(world, state, player, donor.key, spearhead, { allowEnemyEnd: false });
-                const amt = clamp(donor.troops - 850, 400, 750);
-                donor.troops -= amt;
-                fac.grain -= 6;
-                const convoy = createArmyRecord(world, state, {
-                  faction: player,
-                  corpsId: corps.id,
-                  from: donor.key,
-                  route,
-                  officerKey: null,
-                  escortName: `${corps.name}调兵`,
-                  troops: amt,
-                  troopType: donor.troopType,
-                  stance: "reinforce",
-                  formation: "changshe",
-                });
-                state.armies.push(convoy);
-                events.push({
-                  turn: state.turn,
-                  kind: "order",
-                  faction: player,
-                  text: `🚩【${corps.name}】前线集结：「${cityNameV2(world, donor.key)}」调拨 ${amt.toLocaleString()} 兵力赶赴「${cityNameV2(world, spearhead)}」准备攻城。`,
-                });
-              }
+              if (donor) sendCorpsConvoy(world, state, corps, donor, spearhead, clamp(donor.troops - 850, 400, 750), "调兵", events);
             }
           }
         } else {
@@ -1002,7 +1047,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
           for (const ck of corps.cities) {
             const c = state.cities[ck];
             if (!c || state.sieges?.[ck] || c.troops < 950) continue;
-            const sendAmt = Math.min(2800, Math.round((c.troops - MIN_GARRISON_LEAVE) * 0.78));
+            const sendAmt = Math.min(2800, Math.round((c.troops - expeditionGarrison(state, c)) * 0.78));
             if (sendAmt < MIN_DISPATCH_TROOPS) continue;
             for (const target of rivalCities) {
               const resolved = resolveCorpsAttackRoute(world, state, ck, target.key);
@@ -1046,31 +1091,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
             .sort((a, b) => b.troops - a.troops)
             .find((c) => !(cityByKey(world, c.key)?.links || []).some((nb) => state.cities[nb] && isHostileV2(state, player, state.cities[nb].owner))
               && findRoadPath(world, state, player, c.key, weakBorder.key, { allowEnemyEnd: false }));
-          if (donor && canDispatchColumn(state) && fac.grain >= 10) {
-            const route = findRoadPath(world, state, player, donor.key, weakBorder.key, { allowEnemyEnd: false });
-            const amt = clamp(donor.troops - 1100, 450, 650);
-            donor.troops -= amt;
-            fac.grain -= 6;
-            const convoy = createArmyRecord(world, state, {
-              faction: player,
-              corpsId: corps.id,
-              from: donor.key,
-              route,
-              officerKey: null,
-              escortName: `${corps.name}固防`,
-              troops: amt,
-              troopType: donor.troopType,
-              stance: "reinforce",
-              formation: "changshe",
-            });
-            state.armies.push(convoy);
-            events.push({
-              turn: state.turn,
-              kind: "order",
-              faction: player,
-              text: `🛡️【${corps.name}】巩固防线：「${cityNameV2(world, donor.key)}」发兵 ${amt.toLocaleString()} 人补防前线「${cityNameV2(world, weakBorder.key)}」。`,
-            });
-          }
+          if (donor) sendCorpsConvoy(world, state, corps, donor, weakBorder.key, clamp(donor.troops - 1100, 450, 650), "固防", events);
         }
       } else if (corps.mission === "logistics" && state.turn % 3 === 0) {
         let destKey = (corps.supplyToCity && state.cities[corps.supplyToCity]?.owner === player) ? corps.supplyToCity : null;
@@ -1085,37 +1106,13 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
             .filter((c) => c && c.key !== destKey && !state.sieges?.[c.key] && c.troops >= 1500)
             .sort((a, b) => b.troops - a.troops)
             .find((c) => findRoadPath(world, state, player, c.key, destKey, { allowEnemyEnd: false }));
-          if (donor && canDispatchColumn(state) && fac.grain >= 10) {
-            const route = findRoadPath(world, state, player, donor.key, destKey, { allowEnemyEnd: false });
-            const amt = clamp(donor.troops - 950, 450, 700);
-            donor.troops -= amt;
-            fac.grain -= 6;
-            const convoy = createArmyRecord(world, state, {
-              faction: player,
-              corpsId: corps.id,
-              from: donor.key,
-              route,
-              officerKey: null,
-              escortName: `${corps.name}辎重`,
-              troops: amt,
-              troopType: donor.troopType,
-              stance: "reinforce",
-              formation: "changshe",
-            });
-            state.armies.push(convoy);
-            events.push({
-              turn: state.turn,
-              kind: "order",
-              faction: player,
-              text: `🚚【${corps.name}】后勤输血：「${cityNameV2(world, donor.key)}」运送 ${amt.toLocaleString()} 名精兵驰援「${cityNameV2(world, destKey)}」。`,
-            });
-          }
+          if (donor) sendCorpsConvoy(world, state, corps, donor, destKey, clamp(donor.troops - 950, 450, 700), "辎重", events);
         }
       }
     }
 
     // E. Optional corps autonomous recruitment on monthly boundary
-    if (corps.allowRecruit !== false && state.turn % 3 === 0 && fac.treasury >= 90 && fac.grain >= 60) {
+    if (corps.allowRecruit !== false && state.turn % 3 === 0 && (state.council || (fac.treasury >= 90 && fac.grain >= 60))) {
       const recTarget = corps.cities
         .map((ck) => state.cities[ck])
         .filter((c) => c && !state.sieges?.[c.key] && c.troops < 1300)
@@ -1123,8 +1120,10 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
       if (recTarget && previewCityRecruit(state, recTarget.key, player).ok) {
         try {
           const recNext = recruitCityTroops(world, state, recTarget.key, { actorFaction: player, silent: true });
-          const gained = recNext.cities[recTarget.key].troops - recTarget.troops;
-          state.cities[recTarget.key] = recNext.cities[recTarget.key];
+          const recruited = recNext.cities[recTarget.key];
+          const change = recruited.recruitment ? `已征 ${recruited.recruitment.amount} 人，编练三旬。`
+            : `补兵 +${(recruited.troops - recTarget.troops).toLocaleString()} 人。`;
+          state.cities[recTarget.key] = recruited;
           fac.treasury = recNext.factions[player].treasury;
           fac.grain = recNext.factions[player].grain;
           events.push({
@@ -1132,7 +1131,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
             kind: "order",
             faction: player,
             city: recTarget.key,
-            text: `⚔️【${corps.name}】募兵补员：「${cityNameV2(world, recTarget.key)}」自募新兵 +${gained.toLocaleString()} 人。`,
+            text: `【${corps.name}】${cityNameV2(world, recTarget.key)}${change}`,
           });
         } catch {
           // Ignore recruit failure
@@ -1181,8 +1180,16 @@ export function runRegionalGovernorsMonthly(world, state, events = [], { funded 
         ? ["workshop", "farm", "academy", "market"]
         : ["farm", "market", "workshop", "academy"];
 
+    const levyResourcesAvailable = () => fac.treasury >= reserve + (state.council ? 22 : 30) && fac.grain >= (state.council ? 16 : 60);
+    const canFundLevy = (directive === "recruit" || directive === "balanced") && levyResourcesAvailable();
+    const recruitTarget = () => regionCities.filter((c) => {
+      if ((c.publicOrder ?? 78) < 45) return false;
+      const prev = previewCityRecruit(state, c.key, player);
+      return prev.ok && c.troops < prev.cap * 0.78;
+    }).sort((a, b) => a.troops - b.troops)[0];
+    const priorityLevy = state.council && directive === "recruit" && canFundLevy ? recruitTarget()?.key : null;
     const buildCandidate = regionCities
-      .filter((c) => !state.sieges?.[c.key] && !c.construction)
+      .filter((c) => c.key !== priorityLevy && !state.sieges?.[c.key] && !c.construction && !c.recruitment)
       .map((c) => {
         const b = c.buildings || { farm: 1, market: 1, workshop: 0, academy: 0 };
         const track = (c.publicOrder ?? 78) < 58 && (b.academy ?? 0) < 5
@@ -1202,7 +1209,7 @@ export function runRegionalGovernorsMonthly(world, state, events = [], { funded 
         state.cities[buildCandidate.city.key] = built.cities[buildCandidate.city.key];
         fac.treasury = built.factions[player].treasury;
         const def = CITY_BUILDINGS_V4[buildCandidate.track];
-        const dur = buildingBuildDekads(buildCandidate.nextLv);
+        const dur = buildingBuildDekads(buildCandidate.nextLv, state);
         events.push({
           turn: state.turn,
           kind: "economy",
@@ -1216,20 +1223,16 @@ export function runRegionalGovernorsMonthly(world, state, events = [], { funded 
     }
 
     // 2. Auto-recruit if directive permits and treasury/grain comfortably above reserve
-    if ((directive === "recruit" || directive === "balanced") && fac.treasury >= reserve + 30 && fac.grain >= 60) {
-      const recPick = regionCities
-        .filter((c) => {
-          if (state.sieges?.[c.key] || (c.publicOrder ?? 78) < 45) return false;
-          const prev = previewCityRecruit(state, c.key, player);
-          return prev.ok && c.troops < prev.cap * 0.78;
-        })
-        .sort((a, b) => a.troops - b.troops)[0];
+    if (canFundLevy && levyResourcesAvailable()) {
+      const recPick = recruitTarget();
 
       if (recPick) {
         try {
           const recNext = recruitCityTroops(world, state, recPick.key, { actorFaction: player, silent: true });
-          const gained = recNext.cities[recPick.key].troops - recPick.troops;
-          state.cities[recPick.key] = recNext.cities[recPick.key];
+          const recruited = recNext.cities[recPick.key];
+          const change = recruited.recruitment ? `已征 ${recruited.recruitment.amount} 人，编练三旬。`
+            : `补兵 +${(recruited.troops - recPick.troops).toLocaleString()} 人。`;
+          state.cities[recPick.key] = recruited;
           fac.treasury = recNext.factions[player].treasury;
           fac.grain = recNext.factions[player].grain;
           events.push({
@@ -1237,7 +1240,7 @@ export function runRegionalGovernorsMonthly(world, state, events = [], { funded 
             kind: "order",
             faction: player,
             city: recPick.key,
-            text: `⚔️【${region}州牧·${off.name}】州郡募兵：「${cityNameV2(world, recPick.key)}」补兵 +${gained.toLocaleString()} 人。`,
+            text: `【${region}州牧·${off.name}】${cityNameV2(world, recPick.key)}${change}`,
           });
         } catch {
           // Ignore recruit error

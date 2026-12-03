@@ -11,8 +11,9 @@ import {
 import { enactDecree, evaluateDeal, proposeDeal } from "./systems.js";
 import { recruitWanderingOfficer } from "./arts.js";
 import { setSupplyLink } from "./theater.js";
+import { preparationDekads } from "./national-council.js";
 
-export const OPENING_DEV_DEKADS = 9;
+export const OPENING_DEV_DEKADS = preparationDekads;
 
 function ministerMeta(state, officeId, fallbackTitle) {
   const bonuses = computeCourtBonuses(state, state.player);
@@ -131,7 +132,7 @@ export function buildCabinetBriefings(world, state, { fresh = false } = {}) {
   // 4. Highest-ROI city building upgrade (at most 1 per monthly batch, skipping active builds)
   const buildCandidates = [];
   for (const c of ownedCities) {
-    if (state.sieges?.[c.key] || c.construction) continue;
+    if (state.sieges?.[c.key] || c.construction || c.recruitment) continue;
     const isBorder = (cityByKey(world, c.key)?.links || []).some(
       (nb) => state.cities[nb] && isHostileV2(state, player, state.cities[nb].owner),
     );
@@ -154,7 +155,7 @@ export function buildCabinetBriefings(world, state, { fresh = false } = {}) {
   const bc = buildCandidates[0];
   if (bc) {
     const def = CITY_BUILDINGS_V4[bc.trackId];
-    const dur = buildingBuildDekads(bc.nextLv);
+    const dur = buildingBuildDekads(bc.nextLv, state);
     const officeMap = {
       farm: ["grand_minister_agri", "大司农"],
       market: ["grand_minister_comm", "大司徒"],

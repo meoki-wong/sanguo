@@ -75,7 +75,7 @@ def main_route(browser, url, width, height, route="alliance"):
     assert save(page)["council"]["policy"]["objective"] == "defend"
     shared["fit"](page, "#national-dialog")
     tap(desk.locator("[data-national-close]"))
-    for turn in range(1, 31):
+    for turn in range(1, 43):
         if route == "conserve" and state["turn"] >= 6 and not state["council"]["route"].get("truce") and "jiangxia" not in state["sieges"]:
             tap(opener)
             tap(action("peace"))
@@ -85,6 +85,9 @@ def main_route(browser, url, width, height, route="alliance"):
         tap(page.locator("#advance-dekad"))
         state = save(page)
         assert state["turn"] == turn
+        if turn <= 9:
+            assert not state["sieges"]
+            assert not any(army["stance"] == "attack" for army in state["armies"])
         if state["council"]["route"]["secured"]:
             break
     assert state["council"]["route"]["secured"]
@@ -109,6 +112,29 @@ def main_route(browser, url, width, height, route="alliance"):
     assert not errors, errors
     context.close()
     print(width, height, route, "江夏开局、三旬推演、路线达成、立足结卷、原局继续及存档重读", flush=True)
+
+
+def recruitment(browser, url, width, height):
+    fresh = make_state("console.log(JSON.stringify(createGameV2(world,208,'liu',{council:true})));")
+    context, page, tap, errors = playing(browser, url, width, height, fresh)
+    tap(page.locator('.v2-city-pin[data-city="jiangxia"]'))
+    button = page.locator("#btn-city-recruit")
+    initial = save(page)["cities"]["jiangxia"]
+    assert page.locator("#btn-city-recruit-emergency").is_disabled()
+    tap(button)
+    pending = save(page)["cities"]["jiangxia"]
+    muster = pending["recruitment"]["amount"]
+    assert pending["troops"] == initial["troops"]
+    assert button.is_disabled()
+    assert page.get_by_text(f"编练 {muster} 人 · 余 3 旬", exact=True).is_visible()
+    for _ in range(3):
+        page.wait_for_timeout(310)
+        tap(page.locator("#advance-dekad"))
+    final = save(page)["cities"]["jiangxia"]
+    assert final["troops"] == initial["troops"] + muster and "recruitment" not in final
+    assert not errors, errors
+    context.close()
+    print(width, height, "地图募兵、三旬编练入伍、未受敌时急募关闭", flush=True)
 
 
 def battlefield(browser, url, width, height):
@@ -163,6 +189,7 @@ def run(address):
         browser = playwright.chromium.launch(executable_path=os.environ.get("SAN_CHROMIUM_PATH") or (str(edge) if edge.is_file() else None), headless=True)
         for width, height in [(1440, 900), (390, 844)]:
             main_route(browser, address, width, height)
+            recruitment(browser, address, width, height)
             battlefield(browser, address, width, height)
         main_route(browser, address, 1440, 900, "defense")
         main_route(browser, address, 390, 844, "conserve")

@@ -1,10 +1,11 @@
 // 经略三国 3.0 — 战区后勤自动输血 / 多城协同合围 / 批量治城 / AI 性格分化 / 反霸包围网
 
 import {
-  FORMATIONS_V2, CITY_POLICIES, MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE,
-  activeTreaty, availableOfficersInCity, cityByKey, cityNameV2, clamp,
-  createArmyRecord, findRoadPath, forecastDispatch, isHostileV2,
+  FORMATIONS_V2, CITY_POLICIES, MIN_DISPATCH_TROOPS, expeditionGarrison,
+  activeTreaty, availableOfficersInCity, campaignMarchGrain, cityByKey, cityNameV2, clamp,
+  computeMarchDekads, createArmyRecord, findRoadPath, forecastDispatch, isHostileV2,
 } from "./constants.js";
+import { canDispatchColumn } from "./national-council.js";
 
 export const AI_PERSONALITIES_V3 = {
   cao: { name: "魏武善断", formation: "fengshi", preferTroop: "cavalry", aggression: 1.16, preferFort: "tower" },
@@ -77,8 +78,12 @@ export function processSupplyLinksMonthly(world, state, events = []) {
     const route = findRoadPath(world, state, state.player, rearKey, frontKey, { allowEnemyEnd: false });
     if (!route || route.length < 2) continue;
 
-    const sendAmt = clamp(Math.min(650, rear.troops - 1000), 300, 650);
-    const grainCost = Math.max(4, Math.ceil(sendAmt / 220) * 2);
+    const surplus = rear.troops - Math.max(1000, expeditionGarrison(state, rear));
+    if (surplus < 300 || !canDispatchColumn(state)) continue;
+    const sendAmt = Math.min(650, surplus);
+    const grainCost = state.council
+      ? campaignMarchGrain(sendAmt, computeMarchDekads(world, route, rear.troopType, state.weather, null, "changshe"), true)
+      : Math.max(4, Math.ceil(sendAmt / 220) * 2);
     if (fac.grain < grainCost) continue;
 
     rear.troops -= sendAmt;
@@ -127,7 +132,7 @@ export function planCoordinatedAttack(world, state, {
     if (!city || city.owner !== state.player) continue;
     const avail = availableOfficersInCity(state, okKey, state.player);
     if (!avail.length) continue;
-    const maxSend = Math.max(0, city.troops - MIN_GARRISON_LEAVE);
+    const maxSend = Math.max(0, city.troops - expeditionGarrison(state, city));
     const troops = Math.min(maxSend, Math.max(MIN_DISPATCH_TROOPS, Math.round(maxSend * clamp(troopRatio, 0.35, 0.9))));
     if (troops < MIN_DISPATCH_TROOPS || maxSend < MIN_DISPATCH_TROOPS) continue;
 
@@ -194,7 +199,7 @@ export function launchCoordinatedAttack(world, state, opts) {
   for (const col of plan.columns) {
     const city = next.cities[col.from];
     const off = next.officers[col.officerKey];
-    if (!city || !off || city.troops - col.troops < MIN_GARRISON_LEAVE || off.armyId) continue;
+    if (!city || !off || city.troops - col.troops < expeditionGarrison(next, city) || off.armyId) continue;
 
     city.troops -= col.troops;
     fac.grain -= col.grainCost;

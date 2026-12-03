@@ -106,7 +106,9 @@ export function cityManpowerStats(state, city) {
   const max = Math.round(1400 + tier.level * 520 + (b.farm || 0) * 680);
   const orderFactor = clamp(0.45 + order * 0.0075, 0.45, 1.2);
   const regGov = state ? computeRegionalGovernorBonus(state, city) : { recruitMult: 1 };
-  const monthlyGain = Math.round((130 + (b.farm || 0) * 78 + tier.level * 36) * orderFactor * (regGov.recruitMult || 1));
+  const basicGain = state?.council ? 24 + (b.farm || 0) * 13 + tier.level * 8 : 130 + (b.farm || 0) * 78 + tier.level * 36;
+  const labor = state?.council ? (city.construction ? .72 : 1) * (state.factions[city.owner]?.taxLevel === "high" ? .75 : 1) : 1;
+  const monthlyGain = Math.round(basicGain * labor * orderFactor * (regGov.recruitMult || 1));
   return { max, monthlyGain };
 }
 
@@ -191,6 +193,7 @@ export function drillCityTroops(world, state, cityKey, { actorFaction = state.pl
   if (next.sieges?.[cityKey]) throw new Error("城池正遭围困，无法从容演武练兵。");
   if ((city.troops || 0) < 200) throw new Error("城中驻军不足 200 人，无需大阅练兵。");
   if ((city.training || 0) >= 98) throw new Error("本城将士已臻「天下精锐」化境，无需再训。");
+  if (state.council && state.turn - (city.lastDrillTurn ?? -3) < 3) throw new Error("驻军每三旬只能安排一次校场练兵。");
 
   const goldCost = 18;
   const grainCost = 12;
@@ -204,9 +207,10 @@ export function drillCityTroops(world, state, cityKey, { actorFaction = state.pl
   const ws = city.buildings?.workshop || 0;
   const cmd = city.commander ? next.officers?.[city.commander] : null;
   const cmdBonus = cmd ? Math.round(Math.max(0, (cmd.command - 65) * 0.18)) : 0;
-  const gain = clamp(12 + ws * 2 + cmdBonus, 10, 22);
+  const gain = state.council ? clamp(4 + ws + Math.round(cmdBonus / 2), 4, 12) : clamp(12 + ws * 2 + cmdBonus, 10, 22);
   city.training = clamp((city.training || 45) + gain, 0, 100);
-  city.morale = clamp((city.morale || 75) + 8, 20, 100);
+  city.morale = clamp((city.morale || 75) + (state.council ? 4 : 8), 20, 100);
+  if (state.council) city.lastDrillTurn = state.turn;
 
   if (!silent && actorFaction === next.player) {
     const tier = trainingTierFor(city.training);

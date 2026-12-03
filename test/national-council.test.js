@@ -5,8 +5,11 @@ import { councilPrompt, planCouncilRivals, resolveCouncilModelRequest } from "..
 import { createGame } from "../dist/engine.js";
 import { enrichWorld } from "../dist/personnel.js";
 import {
-  advanceDekad, availableOfficersInCity, createCorps, createGameV2, deserializeStateV2, serializeStateV2,
+  advanceDekad, availableOfficersInCity, buildingBuildDekads, createCorps, createGameV2, deserializeStateV2, dispatchArmy,
+  drillCityTroops, estimateFactionEconomy, forecastDispatch, previewCityRecruit, recruitCityTroops, serializeStateV2,
+  setTaxLevel, upgradeCityBuilding,
 } from "../dist/v2/engine.js";
+import { campaignMarchGrain, expeditionGarrison } from "../dist/v2/constants.js";
 import {
   chooseRecovery, handOverCouncil, issueCouncilPlan, negotiateJiangxiaPeace, pickCouncilHeir,
   recordCouncilEnding, registerCouncilTransfers, resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
@@ -25,7 +28,7 @@ for (const route of ["alliance", "defense", "conserve"]) {
       assert.equal(original.cities.chaisang.troops - state.cities.chaisang.troops, state.council.aid.troops);
       assert.equal(state.factions.wu.treasury - original.factions.wu.treasury, 16);
     }
-    while (state.turn < 32 && state.outcome === "ongoing" && state.council.route.secured === null) {
+    while (state.turn < 42 && state.outcome === "ongoing" && state.council.route.secured === null) {
       if (route === "conserve" && !state.council.route.truce && state.turn >= 6 && !state.sieges.jiangxia) {
         const grain = state.factions.cao.grain;
         state = negotiateJiangxiaPeace(state);
@@ -36,7 +39,8 @@ for (const route of ["alliance", "defense", "conserve"]) {
     }
     assert.equal(state.cities.jiangxia.owner, "liu");
     assert.ok(state.council.route.secured >= 18);
-    assert.ok(state.council.receipts.some(({ kind }) => kind === "council-invasion"));
+    assert.ok(state.council.receipts.some(({ kind }) => kind === "council-mobilizing"));
+    assert.equal(state.council.receipts.some(({ kind }) => kind === "council-invasion"), route !== "conserve");
     if (route === "alliance") {
       assert.equal(state.council.aid.phase, "fulfilled");
       assert.equal(state.council.receipts.filter(({ kind }) => kind === "council-aid-paid").length, 3);
@@ -83,6 +87,95 @@ test("two front orders contend for actual treasury and transport under the same 
   }
 });
 
+test("the campaign gives Jiangxia a full planning season before a real hostile dispatch", () => {
+  let state = issueCouncilPlan(opening(), "defend");
+  for (let turn = 1; turn <= 9; turn++) {
+    state = advanceDekad(world, state);
+    assert.equal(state.armies.filter(({ stance }) => stance === "attack").length, 0, "旬 " + turn);
+    assert.equal(Object.keys(state.sieges).length, 0);
+  }
+  assert.equal(state.council.stores.jiangxia, 30);
+  assert.ok(state.council.receipts.some(({ kind, turn }) => kind === "council-mobilizing" && turn === 3));
+  const mobilized = advanceDekad(world, state);
+  assert.ok(mobilized.armies.some(({ faction, targetCity }) => faction === "cao" && targetCity === "jiangxia"));
+  assert.ok(mobilized.council.receipts.some(({ kind, turn }) => kind === "council-invasion" && turn === 10));
+  assert.equal(previewCityRecruit(state, "jiangxia", "liu", { mode: "emergency" }).ok, false);
+  const emergency = previewCityRecruit(mobilized, "jiangxia", "liu", { mode: "emergency" });
+  assert.ok(emergency.ok);
+  const enlisted = recruitCityTroops(world, mobilized, "jiangxia", { mode: "emergency" });
+  assert.equal(enlisted.cities.jiangxia.troops, mobilized.cities.jiangxia.troops);
+  assert.equal(enlisted.cities.jiangxia.publicOrder, mobilized.cities.jiangxia.publicOrder - 14);
+  assert.equal(enlisted.cities.jiangxia.recruitment.remaining, 1);
+});
+
+test("enlistment charges once and competes with construction before recruits can garrison a city", () => {
+  const key = "jiangxia";
+  const start = opening();
+  const planned = previewCityRecruit(start, key);
+  assert.ok(planned.ok && planned.amount < 250 && planned.dekads === 3);
+  let waiting = recruitCityTroops(world, start, key);
+  const original = start.cities[key];
+  assert.equal(waiting.cities[key].troops, original.troops);
+  assert.equal(waiting.cities[key].manpower, original.manpower - planned.amount);
+  assert.equal(waiting.factions.liu.treasury, start.factions.liu.treasury - planned.goldCost);
+  assert.equal(waiting.factions.liu.grain, start.factions.liu.grain - planned.grainCost);
+  assert.throws(() => recruitCityTroops(world, waiting, key), /编练/);
+  assert.throws(() => upgradeCityBuilding(world, waiting, key, "farm"), /编练/);
+  checkSave(waiting);
+  for (let turn = 1; turn <= 2; turn++) {
+    waiting = advanceDekad(world, waiting, { skipAi: true });
+    assert.equal(waiting.cities[key].troops, original.troops);
+    assert.equal(waiting.cities[key].recruitment.remaining, 3 - turn);
+  }
+  const settled = advanceDekad(world, waiting, { skipAi: true });
+  assert.equal(settled.cities[key].troops, original.troops + planned.amount);
+  assert.equal(settled.cities[key].recruitment, undefined);
+  checkSave(settled);
+  const standing = advanceDekad(world, advanceDekad(world, advanceDekad(world, start, { skipAi: true }), { skipAi: true }), { skipAi: true });
+  assert.equal(standing.cities[key].troops, original.troops);
+  const project = upgradeCityBuilding(world, start, key, "farm");
+  assert.equal(project.cities[key].construction.totalDekads, buildingBuildDekads(original.buildings.farm + 1, start));
+  assert.ok(estimateFactionEconomy(project, "liu").grossGrain < estimateFactionEconomy(start, "liu").grossGrain);
+  const taxed = setTaxLevel(start, "high");
+  assert.ok(estimateFactionEconomy(taxed, "liu").grossTreasury > estimateFactionEconomy(start, "liu").grossTreasury);
+  const drilled = drillCityTroops(world, start, key);
+  assert.throws(() => drillCityTroops(world, drilled, key), /三旬/);
+});
+
+test("expeditions must preserve the advertised garrison and pay for distance and provisioning", () => {
+  const state = opening(199, "cao");
+  const { key: from } = world.cities.find(({ key, links }) => state.cities[key].owner === "cao"
+    && state.cities[key].troops - expeditionGarrison(state, state.cities[key]) >= 550
+    && links.some((other) => state.cities[other].owner !== "cao") && availableOfficersInCity(state, key, "cao").length);
+  const to = world.cities.find(({ key }) => key === from).links.find((key) => state.cities[key].owner !== "cao");
+  const officers = availableOfficersInCity(state, from, "cao");
+  assert.ok(officers.length && to);
+  const officer = officers[0].key;
+  const hold = expeditionGarrison(state, state.cities[from]);
+  const troops = state.cities[from].troops - hold;
+  assert.throws(() => dispatchArmy(world, state, { from, to, troops: troops + 1, officer }), /留守/);
+  const quote = forecastDispatch(world, state, { from, to, troops, officer });
+  assert.ok(quote.ok && quote.dekads > 0);
+  assert.ok(campaignMarchGrain(troops, quote.dekads + 2) > quote.grainCost);
+  const dispatched = dispatchArmy(world, state, { from, to, troops, officer });
+  assert.equal(dispatched.factions.cao.grain, state.factions.cao.grain - quote.grainCost);
+  assert.equal(dispatched.cities[from].troops, hold);
+});
+
+test("a delegated corps spends its recruitment quota when muster begins and respects its training date", () => {
+  let state = issueCouncilPlan(opening(199, "cao"), "defend", { recruits: 100 });
+  const city = world.cities.find(({ key }) => state.cities[key].owner === "cao" && availableOfficersInCity(state, key, "cao").length);
+  const commander = availableOfficersInCity(state, city.key, "cao")[0];
+  state = createCorps(world, state, { name: "委任募兵", commanderKey: commander.key, cityKeys: [city.key], mission: "defend" });
+  state.cities[city.key].troops = 900;
+  state.turn = 2;
+  state = advanceDekad(world, state, { skipAi: true });
+  assert.equal(state.cities[city.key].troops, 900);
+  assert.equal(state.cities[city.key].recruitment.amount, 100);
+  assert.equal(state.cities[city.key].recruitment.remaining, 3);
+  assert.equal(state.council.month.recruits, 100);
+});
+
 test("a funded occupation lowers resistance and a neglected occupation can become an independent opponent", () => {
   const old = issueCouncilPlan(opening(199, "cao"), "restore");
   const city = "chaisang";
@@ -109,7 +202,8 @@ test("a funded occupation lowers resistance and a neglected occupation can becom
 
 test("a legitimate handover preserves treasury, offices, and standing orders", () => {
   let state = startJiangxiaRoute(world, issueCouncilPlan(opening(), "defend"), "defense");
-  while (state.turn < 27) state = advanceDekad(world, state);
+  while (state.turn < 42 && state.council.rule.stable < 3) state = advanceDekad(world, state);
+  while (state.turn < 9) state = advanceDekad(world, state);
   assert.ok(state.council.rule.stable >= 3);
   const heir = Object.values(state.officers).find(({ faction, loyalty, capturedBy }) => faction === state.player && loyalty >= 60 && !capturedBy);
   state = pickCouncilHeir(state, heir.key);

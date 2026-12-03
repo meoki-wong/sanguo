@@ -395,8 +395,8 @@ export function ensureV4State(state) {
   return state;
 }
 
-export function buildingBuildDekads(nextLevel) {
-  return clamp(1 + Math.max(1, Number(nextLevel) || 1), 2, 6);
+export function buildingBuildDekads(nextLevel, state) {
+  return clamp(1 + Math.max(1, Number(nextLevel) || 1), 2, 6) + (state?.council ? 2 : 0);
 }
 
 export function buildingUpgradeCost(state, factionKey, trackId, nextLevel) {
@@ -414,6 +414,7 @@ export function upgradeCityBuilding(world, state, cityKey, trackId, { actorFacti
   const city = next.cities?.[cityKey];
   if (!city || city.owner !== actorFaction) throw new Error("仅可于己方直辖城池大兴土木。");
   if (next.sieges?.[cityKey]) throw new Error("城池正遭敌军围困，无法兴建大型工事。");
+  if (next.council && city.recruitment) throw new Error("本城已有新兵在编练，编练结束后才能开工。");
   if (city.construction) {
     const curDef = CITY_BUILDINGS_V4[city.construction.trackId];
     throw new Error(`「${cityNameV2(world, cityKey)}」正在兴建「${curDef?.name || "工事"}」，尚余 ${city.construction.remainingDekads} 旬完工。`);
@@ -429,7 +430,7 @@ export function upgradeCityBuilding(world, state, cityKey, trackId, { actorFacti
     throw new Error(`扩建「${def.name} Lv.${nextLv}」需国库 ${cost} 钱。`);
   }
 
-  const dur = buildingBuildDekads(nextLv);
+  const dur = buildingBuildDekads(nextLv, next);
   fac.treasury -= cost;
   city.construction = {
     trackId,
@@ -609,8 +610,10 @@ export function estimateFactionEconomy(state, factionKey) {
     const cT = Math.round((8 + tier.level * 2.5) * marketMult * pol.treasuryMult * govBonus * ecoMult * specTM * tax.treasuryMult * court.treasuryMult * regGov.treasuryMult * refTreasuryMult);
     const cG = Math.round((9 + tier.level * 2.8) * farmMult * pol.grainMult * govBonus * ecoMult * specGM * tax.grainMult * tuntianMult * court.grainMult * regGov.grainMult * refGrainMult);
     const assessment = councilYield(state, city.key);
-    grossTreasury += Math.floor(cT * assessment);
-    grossGrain += Math.floor(cG * assessment);
+    const localOrder = state.council ? .65 + (city.publicOrder ?? 78) * .0035 : 1;
+    const working = state.council ? (city.construction ? .88 : city.recruitment ? .90 : 1) : 1;
+    grossTreasury += Math.floor(cT * assessment * localOrder * working);
+    grossGrain += Math.floor(cG * assessment * localOrder * working);
   }
 
   let fieldTroops = 0;

@@ -4,11 +4,11 @@ import {
   AWAKENED_TITLES, CITY_POLICIES, CITY_SPECIALTIES, DEFENSE_TRAPS, DIFFICULTY_MODES,
   FORMATIONS_V2, FORT_CATALOG, NATIONAL_DECREES_V2, SIEGE_DEFENSE_MODES, SIEGE_STANCES,
   STRATAGEM_CATALOG, TERRAIN_LABELS, TROOP_TYPES, edgeDisplayName, edgeKey, factionColor,
-  formatCalendar, isVassalRelation, roadTerrain,
+  expeditionGarrison, formatCalendar, isVassalRelation, roadTerrain,
 } from "./constants.js";
 import {
   AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, COMBAT_WIDTH_V8, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
-  EMPEROR_EDICTS_V3, GOVERNOR_DIRECTIVES, MIN_DISPATCH_TROOPS, MIN_GARRISON_LEAVE,
+  EMPEROR_EDICTS_V3, GOVERNOR_DIRECTIVES, MIN_DISPATCH_TROOPS,
   OPENING_DEV_DEKADS, PRESTIGE_RANKS_V4, RECRUIT_MODES_V8, REFORM_BRANCHES_V7, REFORM_TREE_V7, SPY_OPS_V7,
   TACTICAL_COMMANDS_V7, TACTICAL_STANCES_V8, TAX_LEVELS_V4, TREASURES_V6, activateFactionDoctrine, activeTreaty,
   adoptReform, annexVassal, appointCourtOffice, appointOfficer, appointRegionalGovernor,
@@ -427,12 +427,13 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       .filter((c) => c.key !== fromKey)
       .sort((a, b) => Number(b.owner !== state.player) - Number(a.owner !== state.player));
 
+    const maxSend = Math.max(0, fromCity.troops - expeditionGarrison(state, fromCity));
     if (dispatchDraft.from !== fromKey) {
       dispatchDraft.from = fromKey;
       dispatchDraft.to = enemyAdj[0] || friendlyAdj[0] || allReachable[0]?.key || null;
       dispatchDraft.deputy = null;
       dispatchDraft.troopType = fromCity.troopType;
-      dispatchDraft.troops = Math.min(fromCity.troops - MIN_GARRISON_LEAVE, Math.max(MIN_DISPATCH_TROOPS, Math.round((fromCity.troops - MIN_GARRISON_LEAVE) * 0.65)));
+      dispatchDraft.troops = Math.min(maxSend, Math.max(MIN_DISPATCH_TROOPS, Math.round(maxSend * 0.65)));
     }
     const avail = availableOfficersInCity(state, fromKey, state.player);
     if (!avail.some((o) => o.key === dispatchDraft.officer)) {
@@ -447,7 +448,6 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     if (!dispatchDraft.troopType || !TROOP_TYPES[dispatchDraft.troopType]) {
       dispatchDraft.troopType = fromCity.troopType;
     }
-    const maxSend = Math.max(0, fromCity.troops - MIN_GARRISON_LEAVE);
     dispatchDraft.troops = Math.max(MIN_DISPATCH_TROOPS, Math.min(maxSend, dispatchDraft.troops || MIN_DISPATCH_TROOPS));
     return { avail, maxSend, enemyAdj, friendlyAdj };
   }
@@ -823,7 +823,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const emgPrev = previewCityRecruit(state, cityKey, state.player, { mode: "emergency" });
       const mpStats = cityManpowerStats(state, city);
       const trTier = trainingTierFor(city.training ?? 50);
-      const canDrill = !isBesieged && (city.troops || 0) >= 200 && (city.training ?? 50) < 98
+      const drillWait = state.council ? Math.max(0, 3 - (state.turn - (city.lastDrillTurn ?? -3))) : 0;
+      const canDrill = !isBesieged && !drillWait && (city.troops || 0) >= 200 && (city.training ?? 50) < 98
         && (state.factions[state.player]?.treasury ?? 0) >= 18 && (state.factions[state.player]?.grain ?? 0) >= 12;
       const tier = cityTierInfo(city);
       const orderVal = Number.isFinite(city.publicOrder) ? city.publicOrder : 78;
@@ -850,15 +851,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
               const lv = city.buildings?.[b.id] ?? 0;
               const maxd = lv >= 5;
               const cost = maxd ? 0 : buildingUpgradeCost(state, state.player, b.id, lv + 1);
-              const dur = maxd ? 0 : buildingBuildDekads(lv + 1);
-              const blocked = maxd || isBesieged || Boolean(con) || treasury < cost;
+              const dur = maxd ? 0 : buildingBuildDekads(lv + 1, state);
+              const blocked = maxd || isBesieged || Boolean(con || city.recruitment) || treasury < cost;
               return `
                 <button type="button" class="v2-building-cell" data-upgrade-building="${esc(b.id)}" ${blocked ? "disabled" : ""} title="${esc(b.summary)}">
                   <div class="v2-row-top">
                     <strong style="font-size:0.78rem">${b.icon} ${esc(b.name)}</strong>
                     <span class="v2-badge">Lv.${lv}/5</span>
                   </div>
-                  <span class="v2-muted" style="font-size:0.7rem">${maxd ? "✅ 已至满级" : con ? "另有工程在建" : isBesieged ? "围城停工" : `动工 Lv.${lv + 1} · ${cost}钱/${dur}旬`}</span>
+                  <span class="v2-muted" style="font-size:0.7rem">${maxd ? "已至满级" : isBesieged ? "围城停工" : con ? "另有工程在建"
+                    : city.recruitment ? "编练结束后可动工" : `动工 Lv.${lv + 1} · ${cost}钱/${dur}旬`}</span>
                 </button>`;
             }).join("")}
           </div>
@@ -869,16 +871,19 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             </div>
             <div class="v8-recruit-actions">
               <button type="button" class="v2-btn secondary" id="btn-city-recruit" ${recPrev.ok ? "" : "disabled"} title="${esc(recPrev.reason || RECRUIT_MODES_V8.regular.summary)}">
-                🥁 常规募兵 ${recPrev.ok ? `+${recPrev.amount}` : "(满/缺)"}
+                常规募兵 ${recPrev.ok ? `${recPrev.amount} 人` : ""}
               </button>
               <button type="button" class="v2-btn quiet" id="btn-city-recruit-emergency" ${emgPrev.ok ? "" : "disabled"} title="${esc(emgPrev.reason || RECRUIT_MODES_V8.emergency.summary)}">
-                ⚡ 紧急拉夫 ${emgPrev.ok ? `+${emgPrev.amount}` : "(限)"}
+                紧急征募 ${emgPrev.ok ? `${emgPrev.amount} 人` : ""}
               </button>
-              <button type="button" class="v2-btn primary" id="btn-city-drill" ${canDrill ? "" : "disabled"} title="耗 18钱/12粮 校场苦练，提升训练老兵度 +12~20 与士气 +8">
-                ⚔️ 校场练兵
+              <button type="button" class="v2-btn primary" id="btn-city-drill" ${canDrill ? "" : "disabled"} title="校场练兵耗 18 钱、12 粮">
+                ${drillWait ? `练兵待 ${drillWait} 旬` : "校场练兵"}
               </button>
             </div>
-            <div class="v2-muted" style="font-size:0.69rem">农垦增壮丁上限 · 工坊提新兵训练 · 紧急拉夫会稀释训练与治安（-8）</div>
+            <div class="v2-muted" style="font-size:0.69rem">${esc(city.recruitment
+              ? `编练 ${city.recruitment.amount} 人 · 余 ${city.recruitment.remaining} 旬${isBesieged ? " · 围城暂停" : ""}`
+              : recPrev.ok ? `${recPrev.goldCost} 钱 / ${recPrev.grainCost} 粮 · ${recPrev.dekads} 旬入伍${emgPrev.ok ? ` · 急募 ${emgPrev.goldCost} 钱 / ${emgPrev.grainCost} 粮、治安 −${emgPrev.orderDrop}` : ""}`
+                : recPrev.reason)}</div>
           </div>
           <div class="v2-field">
             <label>月度自动治城方针</label>
@@ -1122,7 +1127,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         </div>`;
     } else {
       const playerLaunchPoints = Object.values(state.cities)
-        .filter((c) => c.owner === state.player && c.troops >= MIN_DISPATCH_TROOPS + MIN_GARRISON_LEAVE && availableOfficersInCity(state, c.key, state.player).length > 0)
+        .filter((c) => c.owner === state.player && c.troops >= MIN_DISPATCH_TROOPS + expeditionGarrison(state, c) && availableOfficersInCity(state, c.key, state.player).length > 0)
         .sort((a, b) => Number(cMeta.links.includes(b.key)) - Number(cMeta.links.includes(a.key)) || b.troops - a.troops);
 
       html += `
@@ -1376,7 +1381,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     inspectorBody.querySelectorAll("[data-troop-pct]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const pct = Number(btn.dataset.troopPct);
-        const maxS = Math.max(MIN_DISPATCH_TROOPS, (state.cities[cityKey]?.troops ?? 0) - MIN_GARRISON_LEAVE);
+        const source = state.cities[cityKey];
+        const maxS = Math.max(MIN_DISPATCH_TROOPS, source.troops - expeditionGarrison(state, source));
         dispatchDraft.troops = Math.max(MIN_DISPATCH_TROOPS, Math.min(maxS, Math.round((maxS * pct) / 50) * 50));
         renderInspector(getState());
       });
@@ -1479,7 +1485,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         dispatchDraft.to = cityKey;
         const fcCity = state.cities[from];
         dispatchDraft.troopType = fcCity.troopType;
-        dispatchDraft.troops = Math.min(fcCity.troops - MIN_GARRISON_LEAVE, Math.max(MIN_DISPATCH_TROOPS, Math.round((fcCity.troops - MIN_GARRISON_LEAVE) * 0.7)));
+        const available = fcCity.troops - expeditionGarrison(state, fcCity);
+        dispatchDraft.troops = Math.min(available, Math.max(MIN_DISPATCH_TROOPS, Math.round(available * 0.7)));
         renderAll();
       }
     });
@@ -3893,7 +3900,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const candidates = Object.values(state.cities)
       .filter((c) => (
         c.owner === state.player
-        && c.troops >= MIN_GARRISON_LEAVE + MIN_DISPATCH_TROOPS
+        && c.troops >= expeditionGarrison(state, c) + MIN_DISPATCH_TROOPS
         && availableOfficersInCity(state, c.key, state.player).length > 0
       ))
       .sort((a, b) => (adjSet.has(b.key) ? 1 : 0) - (adjSet.has(a.key) ? 1 : 0) || b.troops - a.troops);
@@ -3940,10 +3947,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     selectedCity = fromKey;
     dispatchDraft.from = fromKey;
     dispatchDraft.to = toKey;
-    const fcCity = getState().cities[fromKey];
+    const state = getState();
+    const fcCity = state.cities[fromKey];
     if (fcCity) {
       dispatchDraft.troopType = fcCity.troopType;
-      dispatchDraft.troops = Math.min(fcCity.troops - MIN_GARRISON_LEAVE, Math.max(MIN_DISPATCH_TROOPS, Math.round((fcCity.troops - MIN_GARRISON_LEAVE) * 0.68)));
+      const available = fcCity.troops - expeditionGarrison(state, fcCity);
+      dispatchDraft.troops = Math.min(available, Math.max(MIN_DISPATCH_TROOPS, Math.round(available * 0.68)));
     }
     if (window.innerWidth <= 900) setInspectorCollapsed(false);
     sound?.play?.("click");
