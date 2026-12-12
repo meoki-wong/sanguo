@@ -1,3 +1,5 @@
+import { mountEntrance } from "./entrance.js";
+import { observations } from "./observations.js";
 // 经略三国 2.0 — 入口与旬制主循环编排
 
 import { CITY_SPECIALTIES, TROOP_TYPES } from "./constants.js";
@@ -17,6 +19,17 @@ const AUTOSAVE_KEY = "jinglue-sanguo:v2:autosave";
 
 const recoveryKey = AUTOSAVE_KEY + ":unreadable";
 let autoBlocked = false;
+let hadAutosave = false;
+let entrance;
+const stats = observations();
+const previous = AUTOSAVE_KEY + ":previous";
+function backup() {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if (raw) localStorage.setItem(previous,raw);
+    return true;
+  } catch { return false; }
+}
 
 function warnSave(text) {
   const warning = document.getElementById("save-warning");
@@ -28,7 +41,11 @@ function loadAutosave(world) {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
     if (raw) {
-      try { return enableCouncil(deserializeStateV2(world, raw)); }
+      try {
+        const restored = enableCouncil(deserializeStateV2(world, raw));
+        hadAutosave = true;
+        return restored;
+      }
       catch {
         // Do not let the first action, refresh or unload destroy an unreadable campaign.
         const previous = localStorage.getItem(recoveryKey);
@@ -49,6 +66,7 @@ function saveAutosave(state) {
   try {
     localStorage.setItem(AUTOSAVE_KEY, serializeStateV2(state));
   } catch {
+    stats.hit("storage");
     warnSave("自动存档失败，请从菜单导出当前战局后再离开。");
   }
 }
@@ -91,7 +109,12 @@ async function boot() {
   } catch { /* Browser storage may be disabled. */ }
 
   function setState(next) {
+    if (!state.council?.policy && next.council?.policy) stats.hit("policy");
+    if (state.turn < next.turn && next.turn % 3 === 0) stats.hit("season");
+    if (state.battleReports?.[0]?.id !== next.battleReports?.[0]?.id && next.battleReports?.length) stats.hit("war");
+    if (state.outcome === "ongoing" && next.outcome !== "ongoing") stats.hit("end");
     state = next;
+    entrance?.markLive();
     saveAutosave(state);
     councilDesk?.render();
     sound?.setBgmMood?.(computeThreats(world, state).some((t) => t.kind === "siege" || t.kind === "marching") ? "war" : "peace");
@@ -187,6 +210,12 @@ async function boot() {
     openNational: (...args) => { stopFlow(); councilDesk.open(...args); },
     onNewGame(fresh) {
       stopFlow();
+      if (!backup()) {
+        const message = "备份空间不足，请先导出战局。";
+        warnSave(message);
+        $("slot-status").textContent = message;
+        return false;
+      }
       councilDesk?.reset();
       setState(enableCouncil(fresh));
       ui.showCommand(true);
@@ -196,8 +225,22 @@ async function boot() {
     getState: () => state,
     commit(next) { setState(next); ui.renderAll(); },
     advance: () => manualTurn(),
+    async month() {
+      if (turnInProgress) return;
+      const target = state.turn + 3 - state.turn % 3;
+      while (state.turn < target && state.outcome==="ongoing" && !document.querySelector("dialog[open]")) {
+        const start = state.turn;
+        const notices = await stepOneDekad();
+        if (state.turn===start) return;
+        const urgent = notices.find(e=>e.faction===state.player && ["council-invasion","council-city-lost",
+          "council-secession","court-warning","council-aid-default"].includes(e.kind));
+        if (urgent || state.pendingTacticalBattle) { ui.showTicker(urgent?.text || "战机已现，可亲临督战。"); return; }
+      }
+      if (state.outcome==="ongoing" && !document.querySelector("dialog[open]")) councilDesk.open("people");
+    },
     pause: stopFlow,
     locate: (key) => { if (key) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
+    offices: () => ui.openCourtDialog("offices"),
     fronts: () => ui.openCourtDialog("delegation"),
     cabinet: () => ui.openCabinetDialog(),
     journal: () => ui.openCourtDialog("chronicle"),
@@ -253,7 +296,7 @@ async function boot() {
           e.kind === "capture"
           && e.participants?.includes(state.player)
           && e.faction !== state.player
-        )) ?? evs.find(({ kind }) => ["council-secession", "council-aid-default", "council-provisions-held"].includes(kind));
+        )) ?? evs.find(({ kind }) => ["council-secession", "council-aid-default", "council-provisions-held","court-warning","court-defection","council-secured"].includes(kind));
       }
       if (hotEv) {
         stopFlow(`⚠️ 紧急军情：${hotEv.text}`);
@@ -287,7 +330,7 @@ async function boot() {
         turnInProgress = false;
         $("advance-dekad").disabled = false;
       }
-      if (state !== prev || background && !flowing) return [];
+      if (state !== prev || background && !flowing || document.querySelector("dialog[open]")) return [];
     }
     const next = advanceDekad(world, prev, { allowTacticalPrompt: true, rivalOrders });
     setState(next);
@@ -406,7 +449,29 @@ async function boot() {
   syncFlowUi();
   councilDesk.render();
 
-  ui.showCommand();
+  entrance = mountEntrance(world, {
+    sound, previous, backup, saved:hadAutosave, stats, current:()=>state,
+    start(game, what) {
+      stats.hit(what);
+      councilDesk.reset();
+      if (game) setState(game);
+      ui.showCommand(true);
+      mapApi.fitAll();
+    }
+  });
+  $("back-to-title").onclick=()=>{
+    stopFlow();
+    $("menu-dialog").close();
+    entrance.home();
+  };
+  document.addEventListener("visibilitychange",()=>{ if (document.hidden) stopFlow(); });
 }
 
-boot();
+boot().catch(() => {
+  const box=document.getElementById("entrance");
+  box.textContent="舆图加载失败，存档仍保留在本机。";
+  const btn=document.createElement("button");
+  btn.textContent="重新加载";
+  btn.onclick=()=>location.reload();
+  box.append(btn);
+});

@@ -5,13 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#161410">
   <meta name="description" content="经略三国 · 全国统筹与战后秩序">
-  <title>经略三国 9.0 · 全国统筹</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/seal.svg">
+  <title>经略三国 · 山河与人心</title>
   <link rel="stylesheet" href="./v2/style.css">
   <link rel="stylesheet" href="./v2/council.css">
   <link rel="stylesheet" href="./v2/command.css">
+  <link rel="stylesheet" href="./v2/entrance.css">
+  <link rel="preload" as="image" href="./assets/mandate.webp">
   <script type="module" src="./v2/main.js"></script>
 </head>
 <body data-immersive="false">
+  <dialog id="entrance" aria-label="经略三国主菜单"><p>读取山河舆图…</p></dialog>
+  <script>document.getElementById("entrance").showModal()</script>
   <header class="v2-topbar" id="v2-topbar">
     <div class="v2-top-left">
       <button type="button" class="v2-seal" id="seal-btn" title="新开局与剧本设置" aria-label="剧本与设置">略</button>
@@ -137,11 +142,11 @@
     </div>
   </dialog>
 
-  <dialog id="menu-dialog" class="v2-dialog" aria-labelledby="menu-title">
+  <dialog id="menu-dialog" class="v2-dialog" aria-label="战局与设置">
     <div class="v2-dialog-shell">
       <header class="v2-dialog-head">
         <div>
-          <h2 id="menu-title">经略三国</h2>
+          <button type="button" class="v2-btn secondary" id="back-to-title">返回主菜单</button>
         </div>
         <button type="button" class="v2-btn quiet" data-close="menu-dialog">返回战局</button>
       </header>

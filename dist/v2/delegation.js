@@ -1,3 +1,4 @@
+import { population, registerDraft } from "./households.js";
 // 经略三国 5.0 — 军团都督委任 / 地方州牧委任 / 极简一键出征 / 地方直接征兵
 
 import {
@@ -129,6 +130,7 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player,
   if (state.sieges?.[cityKey]) {
     return { ok: false, reason: "城池正遭敌军围困，无法开营募兵。", goldCost, grainCost, amount: 0, cap, manpower: curManpower, newTraining: curTraining };
   }
+  if (campaign && population(city) < 4500) return blocked("民户不足，先安置流民或让余兵还乡。");
   if (campaign && city.recruitment) return blocked("本城已有一批新兵在编练。");
   if (campaign && city.construction) return blocked("本城正在施工，待竣工后方可重新征募。");
   if (campaign && emergency) {
@@ -173,6 +175,7 @@ export function previewCityRecruit(state, cityKey, actorFaction = state?.player,
 
 export function applyCityRecruitment(state, city, prev) {
   const fac = state.factions[city.owner];
+  if (state.council) registerDraft(city, prev.amount);
   fac.treasury -= prev.goldCost;
   fac.grain -= prev.grainCost;
   city.manpower = Math.max(0, (city.manpower ?? prev.manpower) - prev.amount);

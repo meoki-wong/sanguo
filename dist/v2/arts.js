@@ -295,7 +295,7 @@ export function spawnWanderingHeroes(world, state, events = []) {
   }
 }
 
-export function recruitWanderingOfficer(world, state, heroId) {
+export function recruitWanderingOfficer(world, state, heroId, { volunteer = false } = {}) {
   const next = structuredClone(state);
   const idx = (next.wanderingOfficers || []).findIndex((w) => w.id === heroId);
   if (idx < 0) throw new Error("该名士已出仕或另投明主。");
@@ -307,7 +307,9 @@ export function recruitWanderingOfficer(world, state, heroId) {
   if (!ownExact && !adjOwnKey) {
     throw new Error(`须掌控「${cityNameV2(world, hero.city)}」或其未遭围困之邻城方可遣使礼聘。`);
   }
-  const cost = 24;
+  if (state.council && !volunteer && (next.factions[player].fatigue >= 55 || next.factions[player].taxLevel === "high" && hero.governance >= 80))
+    throw Error(hero.name + "不愿在重赋或久战之下出仕，请先休养安民。");
+  const cost = volunteer ? 0 : 24;
   if ((next.factions[player]?.treasury ?? 0) < cost) {
     throw new Error(`礼贤下士备礼需国库 ${cost} 钱。`);
   }
@@ -368,14 +370,29 @@ export function transferOfficer(world, state, officerKey, toCityKey) {
   if (!dest || dest.owner !== next.player) throw new Error("只可调防前往己方掌控之城池。");
   if (off.city === toCityKey) throw new Error("该将已驻守于所选城池。");
 
+  const route = off.city ? findRoadPath(world, next, next.player, off.city, toCityKey, { allowEnemyEnd: false }) : null;
+  if (next.council && off.city && !route) throw Error("驿道不通，请先打通道路或与沿途诸侯缔盟。");
+  const eta = sendCourier(next, off, toCityKey, route);
+  const ev = {
+    turn: next.turn,
+    kind: "order",
+    faction: next.player,
+    text: `驿传急召 · ${off.name}改驻${cityNameV2(world, toCityKey)}，${eta} 旬抵达。`,
+  };
+  next.events = [...(next.events || []), ev].slice(-80);
+  next.lastTurnEvents = [ev];
+  return next;
+}
+
+function sendCourier(next, off, toCityKey, route) {
+  const officerKey = off.key;
   const fromCityKey = off.city;
   if (fromCityKey && next.cities[fromCityKey]) {
     if (next.cities[fromCityKey].governor === officerKey) next.cities[fromCityKey].governor = null;
     if (next.cities[fromCityKey].commander === officerKey) next.cities[fromCityKey].commander = null;
   }
 
-  const route = fromCityKey ? findRoadPath(world, next, next.player, fromCityKey, toCityKey, { allowEnemyEnd: false }) : null;
-  const eta = route ? clamp(Math.ceil((route.length - 1) / 2), 1, 2) : 2;
+  const eta = route ? Math.ceil((route.length - 1) / 2) : 2;
   off.city = null;
   off.transferringTo = toCityKey;
   (next.officerTransfers ??= []).push({
@@ -385,15 +402,30 @@ export function transferOfficer(world, state, officerKey, toCityKey) {
     etaDekads: eta,
   });
 
-  const ev = {
-    turn: next.turn,
-    kind: "order",
-    faction: next.player,
-    text: `🐎 驿传急召：「${off.name}」奉命轻骑改驻「${cityNameV2(world, toCityKey)}」（${eta} 旬抵达）。`,
-  };
-  next.events = [...(next.events || []), ev].slice(-80);
-  next.lastTurnEvents = [ev];
-  return next;
+  return eta;
+}
+
+// A rival can move one spare officer a month, using the same couriers as the player.
+export function staffRivalFront(world, state, fk, owned, base) {
+  const pool = owned.filter(c => !state.sieges[c.key]);
+  const available = new Map(pool.map(c => [c.key, availableOfficersInCity(state,c.key,fk)]));
+  const vacant = pool.filter(c => !available.get(c.key).length
+    && !state.officerTransfers.some(t => t.toCity === c.key && state.officers[t.officerKey]?.faction === fk)
+    && cityByKey(world,c.key).links.some(k => state.cities[k].owner !== fk))
+    .sort((a,b) => Number(b.key === base) - Number(a.key === base) || b.troops - a.troops);
+  if (!vacant.length) return;
+  const donors = pool.filter(c => available.get(c.key).length > 1)
+    .map(c => available.get(c.key).filter(o => o.key !== c.governor && o.key !== c.commander && o.loyalty >= 52)
+      .sort((a,b) => b.command - a.command)[0]).filter(Boolean);
+  for (const dest of vacant) {
+    const options = donors.map(off => ({ off, route: findRoadPath(world,state,fk,off.city,dest.key,{allowEnemyEnd:false}) }))
+      .filter(({route}) => route && !route.some(k => state.sieges[k]))
+      .sort((a,b) => a.route.length - b.route.length || b.off.command - a.off.command);
+    if (!options.length) continue;
+    const { off, route } = options[0];
+    sendCourier(state,off,dest.key,route);
+    return;
+  }
 }
 
 export function tickOfficerTransfers(world, state, events = []) {

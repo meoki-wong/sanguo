@@ -1,8 +1,11 @@
+import { installAssignments, recommendAssignments } from "./assignments.js";
+import { proceedings } from "./proceedings.js";
+import { chapter } from "./chapters.js";
 import { cityNameV2, formatCalendar, isHostileV2 } from "./constants.js";
 import { advanceDekad } from "./engine.js";
 import { estimateFactionEconomy } from "./court.js";
 import {
-  mandates, recommendedMandates, campaignRoutes, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, jiangxiaPeaceIssue, mobilizeJiangxiaReserve,
+  mandates, recommendedMandates, campaignRoutes, assumeDefense, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, jiangxiaPeaceIssue, mobilizeJiangxiaReserve,
   negotiateJiangxiaPeace, orderedFronts, pickCouncilHeir, readCouncilReceipt, recordCouncilEnding, recoveryPolicies,
   resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
 } from "./national-council.js";
@@ -54,8 +57,9 @@ export function createCouncilDesk(world, api) {
   let expanded = false;
   let proposedRoute;
   let comparison;
-  const routesLabel = { security: "江夏立足", conquest: "拓土立制", reunite: "重整疆土", handover: "交班守成" };
-  const select = (name) => { tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
+  const pages = proceedings(world,{ content, desc:(text)=>desc(text), group, card, button, mutate, select:(name)=>select(name), api, leave, node });
+  const routesLabel = { chapter:"郡国立业", security: "江夏立足", conquest: "拓土立制", reunite: "重整疆土", handover: "交班守成" };
+  const select = (name) => { pages.reset(); tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
   const desc = (text) => node("p", text, "national-copy");
 
   function mutate(action, status, then) {
@@ -114,9 +118,11 @@ export function createCouncilDesk(world, api) {
         const peaceButton = button("遣使议和", "peace", () => mutate(negotiateJiangxiaPeace, "停战已签。"));
         peaceButton.disabled = Boolean(issue);
         content.append(card("战役进展", desc(data.route.secured !== null ? "江夏已稳，可结卷或安排后续交班。"
-          : "已守 " + (state.turn - data.route.turn) + " 旬 · 立足要求至少 18 旬、连续三个月安定。"),
+          : "已守 " + (state.turn - data.route.turn) + " 旬 · 连续安定 " + data.rule.stable + " 月，下方可查本章目标。"),
         ...(aid ? [desc(({ march: "援军在途", stationed: "援军已并入江夏", fulfilled: "聘援条款已结清", default: "吴方因欠粮终止条款", failed: "援军未到" })[aid.phase]
           + " · 待付 " + aid.remaining * 4 + " 粮")] : []),
+        ...(["failed","default"].includes(aid?.phase) ? [button("转为自守 · 12 钱 18 粮","assume-defense",
+          ()=>mutate(s=>assumeDefense(world,s),"改由本国修堤，吴方仍会记得失约。"))] : []),
         ...(data.route.kind === "conserve" ? [group(
           button("召回军府预备兵", "recall-reserve", () => mutate(mobilizeJiangxiaReserve, "预备兵已归城。")),
           peaceButton), desc(data.route.truce > state.turn ? "停战尚余 " + (data.route.truce - state.turn) + " 旬" : issue || "议和需 24 钱与 12 粮。")] : [])));
@@ -131,7 +137,9 @@ export function createCouncilDesk(world, api) {
       desc("月末委任 · " + (Object.keys(mandates).filter(k => state.autoGovernance[k]).map(k => mandates[k]).join("、") || "尚未授权")),
       group(button(policy ? "调整方略" : "制定方略", "policy", () => select("policy"), "primary"),
         button("推进一旬", "advance", () => leave(api.advance)),
+        button("推至月结", "settle-month", () => leave(api.month)),
         button("地图定位", "locate-brief", () => leave(api.locate, opening ? key : Object.values(state.cities).find(({ owner }) => owner === state.player)?.key)))));
+    if (!data.continued && (!opening || data.route)) content.append(pages.goals(state));
   }
 
   function policy(state) {
@@ -168,6 +176,7 @@ export function createCouncilDesk(world, api) {
       return labeled(label, input);
     });
     const advice = {
+      steward: "重臣负责营建、招贤、训练与补防。边城少于 1400 人时按预算募兵，不擅自攻城。",
       defend: "优先在江夏或受威胁的城市备粮。礼聘一名在野人才需 24 钱。",
       restore: "优先投资城建。民政开支与州牧共享，工程和征兵争用同一城的劳力。",
       advance: "为战区预留更多军粮。进攻由你指定目标的军团择机执行。",
@@ -243,6 +252,13 @@ export function createCouncilDesk(world, api) {
   function fronts(state) {
     const ledger = state.council.month;
     const rows = orderedFronts(state);
+    const jobs = recommendAssignments(state);
+    if (jobs.length) content.append(card("就地分任州牧与都督",
+      desc("保留原有任命，州牧发展农商，都督守备未划辖区。共享国策预算，军团不主动进攻或征兵。"),
+      ...jobs.map(job=>desc(job.region+"　"+(job.governor ? "州牧 "+job.governor.name+"　":"")
+        +(job.commander ? "都督 "+job.commander.name+" · "+job.available.length+" 城":""))),
+      button(state.council.policy?"按此任命":"先颁国策","assign-regions",()=>state.council.policy ?
+        mutate(s=>installAssignments(world,s),"任命已生效。") : select("policy"),"primary")));
     for (const entry of rows) {
       const payment = ledger?.lines[entry.id];
       const priority = state.council.fronts[entry.id] ?? 2;
@@ -263,16 +279,33 @@ export function createCouncilDesk(world, api) {
   function journal(state) {
     const data = state.council;
     const law = data.rule;
+    const victory = data.victories.at(-1);
+    if (data.conclusion && victory?.cities) {
+      const fates = {alliance:"盟书犹在，三度运粮皆如期而至。江东借出的将士，如今也守在江夏城头。",
+        defense:"堤防七段连成一线。青壮卸下土筐，城下的集市又开了起来。",
+        conserve:"两军暂息，户籍上多出了归乡的姓名。城头还有守备，田间已有人耕种。",
+        conquest:"新郡重编户册，收回的第一笔钱粮已经入库。边界以外，诸侯正另作打算。",
+        reunite:"失土复归，朝廷再度掌握了地方的税册与兵符。",
+        handover:"新君接过印绶，旧臣依然奉令。"},
+        end=card(chapter(state).name+" · "+formatCalendar(state.year,victory.turn).short,
+          desc(fates[victory.kind] || fates[victory.route] || "有土、有民、有仓廪。朝廷渡过了立国初年的危局。"),
+          desc("辖 "+victory.cities+" 城　民籍 "+victory.people.toLocaleString()+"　钱 "+victory.money+"　粮 "+victory.grain),
+          desc(victory.hero ? "重臣 "+victory.hero+" · 功勋 "+victory.merit : "本章已记入国史"));
+      end.classList.add("chapter-finale");
+      content.append(end);
+    }
     const candidates = Object.values(state.officers).filter(({ faction, key, capturedBy }) => faction === state.player && key !== law.ruler && !capturedBy);
     const choices = node("select");
     choices.append(new Option("请选择继任者", ""));
     for (const row of candidates) choices.append(new Option(row.name + " · 忠诚 " + row.loyalty, row.key));
     choices.value = law.heir ?? "";
     choices.onchange = () => { if (choices.value) mutate((value) => pickCouncilHeir(value, choices.value), "继任者已登记。"); };
-    content.append(card("国统交班", desc("第 " + law.generation + " 代 · 连续安定 " + law.stable + " 月"),
+    if (state.outcome==="ongoing") content.append(card("国统交班", desc("第 " + law.generation + " 代 · 连续安定 " + law.stable + " 月"),
+      desc("继任者须忠诚至少 60。新君亲族忠诚提高 8，功高于新君的其他臣属降低 9。"),
       labeled("继任者", choices), button("移交政务", "handover", () => mutate(
         (value) => handOverCouncil(world, value), "国库、条约与委任已交接。"))));
-    const available = { security: data.route?.secured != null,
+    routesLabel.chapter = chapter(state).name;
+    const available = { chapter: Boolean(data.chapterAt && !data.route && !data.continued), security: data.route?.secured != null,
       conquest: Object.values(state.cities).filter(({ owner }) => owner === state.player).length >= data.initialCities + 3
         && Object.values(data.transitions).filter((item) => item.finished !== null).length >= 2 && law.stable >= 3,
       reunite: data.crisis?.resolved != null, handover: Boolean(law.handedAt) && law.stable >= 3 };
@@ -281,7 +314,7 @@ export function createCouncilDesk(world, api) {
     content.append(card("战役结卷",
       ...data.victories.map(({ kind, turn }) => desc(routesLabel[kind] + " · " + formatCalendar(state.year, turn).short)),
       state.outcome === "victory" ? button("在原局继续", "continue", () => mutate(resumeCouncilCampaign, "原局继续。"))
-        : endings.length ? group(...endings) : desc("守稳江夏、拓土立制、平乱复地或交班守成后可结卷。"),
+        : endings.length ? group(...endings) : desc("达成国势页的战役目标，或新增三城并完成两处接管、平乱复地、交班守成后可结卷。"),
       button("详细战报与疆域", "history", () => leave(api.journal))));
   }
 
@@ -295,7 +328,7 @@ export function createCouncilDesk(world, api) {
     callout.textContent = urgent ? "待决 " + urgent : choosingRoute ? "江夏 · 择定方略" : !state.council.policy ? "制定国策与委任" : councilPresets[state.council.policy.objective].label + " · 国策";
     callout.onclick = () => { api.pause(); open(urgent ? "pending" : choosingRoute || state.council.policy ? "brief" : "policy"); };
     if (!dialog.open) return;
-    tabs.replaceChildren(...Object.entries({ brief: "国势", policy: "方略", pending: "待决", fronts: "战区", journal: "纪事", model: "模型" })
+    tabs.replaceChildren(...Object.entries({ brief: "国势", policy: "方略", pending: "待决", fronts: "战区", people:"民生", house:"群臣", rivals:"诸侯", journal: "纪事", model: "模型" })
       .map(([key, label]) => {
         const control = button(label, "tab-" + key, () => select(key), "quiet");
         control.setAttribute("aria-current", tab === key ? "page" : "false");
@@ -308,7 +341,7 @@ export function createCouncilDesk(world, api) {
       const names = { model: "模型拟令", rules: "规则拟令", fallback: "模型异常，由规则接手" };
       if (sources.length) content.append(card("本月决策来源", ...sources.map(([key, aim]) => desc((state.factions[key]?.name ?? key) + " · " + names[aim.source]))));
     }
-    else ({ brief, policy, pending, fronts, journal })[tab](state);
+    else ({ brief, policy, pending, fronts, journal, ...pages })[tab](state);
   }
 
   dialog.querySelector("[data-national-close]").onclick = () => dialog.close();

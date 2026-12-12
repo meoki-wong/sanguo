@@ -1,3 +1,4 @@
+import { productivity } from "./households.js";
 // 经略三国 8.0 — 兵法经世核心模块：壮丁兵源池 / 部队训练老兵度 / 远征疲惫 / 地形战场宽度 / 士气炸营溃败
 
 import { cityByKey, cityNameV2, clamp } from "./constants.js";
@@ -108,7 +109,7 @@ export function cityManpowerStats(state, city) {
   const regGov = state ? computeRegionalGovernorBonus(state, city) : { recruitMult: 1 };
   const basicGain = state?.council ? 24 + (b.farm || 0) * 13 + tier.level * 8 : 130 + (b.farm || 0) * 78 + tier.level * 36;
   const labor = state?.council ? (city.construction ? .72 : 1) * (state.factions[city.owner]?.taxLevel === "high" ? .75 : 1) : 1;
-  const monthlyGain = Math.round(basicGain * labor * orderFactor * (regGov.recruitMult || 1));
+  const monthlyGain = Math.round(basicGain * labor * (state?.council ? productivity(city) : 1) * orderFactor * (regGov.recruitMult || 1));
   return { max, monthlyGain };
 }
 

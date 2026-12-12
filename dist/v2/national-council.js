@@ -1,9 +1,14 @@
+import { progress, workOnDikes } from "./chapters.js";
+import { population } from "./households.js";
+import { acclaimHeir } from "./house.js";
+import { remember } from "./strategy.js";
 import {
   activeTreaty, campaignMarchGrain, cityByKey, cityNameV2, clamp, computeMarchDekads, createArmyRecord,
   expeditionGarrison, findRoadPath, isHostileV2, returnOfficerHome,
 } from "./constants.js";
 
 export const councilPresets = {
+  steward: { label: "分任百官", coins: 110, grain: 90, retainCoins: 60, retainGrain: 80, civil: 66, recruits: 400, columns: 3 },
   defend: { label: "守土待机", coins: 36, grain: 78, retainCoins: 32, retainGrain: 45, civil: 24, recruits: 550, columns: 3 },
   restore: { label: "息兵养民", coins: 52, grain: 55, retainCoins: 36, retainGrain: 45, civil: 40, recruits: 350, columns: 2 },
   advance: { label: "夺路拓境", coins: 36, grain: 125, retainCoins: 26, retainGrain: 30, civil: 10, recruits: 850, columns: 4 },
@@ -15,8 +20,8 @@ export const recoveryPolicies = {
 };
 export const campaignRoutes = {
   alliance: { label: "结盟守江", text: "支付 16 钱聘援。吴军从柴桑向江夏开拔，在江夏享有 24 旬通行权。援军到达后每月须付 4 粮，累计三次。" },
-  defense: { label: "自筹固守", text: "支出 12 钱和 18 粮，在江夏先备足城粮、安抚守军。既有驻军和将领继续守城，后续补给由本方承担。" },
-  conserve: { label: "保军议和", text: "部分江夏守军留作军府预备，必要时可以召回。守备与城粮充足时，可付钱粮换取停战。" },
+  defense: { label: "自筹固守", text: "支出 12 钱和 18 粮，在江夏先备足城粮、安抚守军。既有驻军和将领继续守城，每月再用 70 壮丁、5 粮修堤，共七段，每段增加 14 城防。" },
+  conserve: { label: "保军议和", text: "部分江夏守军留作军府预备，必要时可以召回。议和后须新增民籍 104 人。减赋或还乡可加快进度。" },
 };
 export const rivalObjectives = {
   pressure: "争夺边城", reserve: "保境积粮", bargain: "稳住外交",
@@ -36,6 +41,7 @@ export function enableCouncil(state) {
   return { ...state, council: {
     version: councilVersion, opened: state.turn, policy: null, fronts: {}, transitions: {}, factions: {}, rivals: {},
     receipts: [], month: null, crisis: null, aid: null, reserves: 0, stores: {}, rule: { generation: 1, ruler: null, heir: null, stable: 0 },
+    opening: { money: state.factions[state.player].treasury, grain: state.factions[state.player].grain },
     initialCities: held(state).length, route: null, victories: [], continued: false,
   } };
 }
@@ -49,6 +55,7 @@ export const mandates = {
 };
 
 export function recommendedMandates(objective) {
+  if (objective === "steward") return { autoDefense:true, autoPersonnel:true, autoEconomy:true, autoDrill:true };
   return { autoDefense: true, autoPersonnel: objective === "defend",
     autoEconomy: objective === "restore", autoDrill: objective === "advance" };
 }
@@ -158,7 +165,7 @@ export function fundCouncilWork(state, tag, work, { civil = false, coins = Infin
   return next;
 }
 
-function report(state, events, kind, city, text, urgent = false) {
+export function report(state, events, kind, city, text, urgent = false) {
   const entry = { turn: state.turn, kind, faction: state.player, city, text };
   if (events) events.push(entry);
   else state.events = [...state.events, entry].slice(-80);
@@ -201,6 +208,7 @@ export function startJiangxiaRoute(world, state, route) {
   const data = next.council;
   data.route = { kind: route, turn: next.turn, secured: null };
   const city = next.cities.jiangxia;
+  data.route.people = population(city);
   if (route === "alliance") {
     const home = next.cities.chaisang;
     if (home.owner !== "wu" || !paid(next, 16, 0)) throw new Error("柴桑已易主或国库不足 16 钱，吴援无法发出。");
@@ -225,6 +233,15 @@ export function startJiangxiaRoute(world, state, route) {
     report(next, null, "council-reserve", "jiangxia", "江夏部分守军撤入军府预备，保留其兵籍。必要时可重新调回守城。");
   }
   return next;
+}
+
+export function assumeDefense(world,state) {
+  if (!["default","failed"].includes(state.council?.aid?.phase) || state.council.route?.kind!=="alliance")
+    throw Error("援助仍在履行。");
+  const next = structuredClone(state);
+  next.council.aid = null;
+  next.council.route = null;
+  return startJiangxiaRoute(world,next,"defense");
 }
 
 export function mobilizeJiangxiaReserve(state) {
@@ -334,7 +351,7 @@ export function chooseRecovery(state, city, policy) {
   return next;
 }
 
-function secede(world, state, city, events) {
+export function secede(world, state, city, events) {
   const place = state.cities[city];
   const key = "local-" + city;
   const name = cityNameV2(world, city) + "义军";
@@ -416,6 +433,7 @@ export function handOverCouncil(world, state) {
   if (!data || data.rule.stable < 3 || person?.faction !== state.player || person.capturedBy || person.loyalty < 60
     || state.turn - (data.rule.handedAt ?? 0) < 9) throw new Error("须保持三个月安定，并指定忠诚达 60 的本方继任者。");
   const next = structuredClone(state);
+  acclaimHeir(next, person);
   next.council.rule = { generation: data.rule.generation + 1, ruler: person.key, heir: null, stable: 0, handedAt: state.turn };
   const seat = held(next)[0].key;
   report(next, null, "council-handover", seat, person.name + "继任，原有军令、钱粮、州郡册任与条约一并交割。");
@@ -433,11 +451,13 @@ export function settleCouncilStory(world, state, events) {
   if (aid?.phase === "stationed" && aid.due <= state.turn) {
     if (!own(state, aid.city) || !activeTreaty(state, state.player, aid.partner) || !paid(state, 0, 4)) {
       aid.phase = "default";
+      remember(state, aid.partner, state.player, -60, "拖欠盟粮");
       state.treaties = state.treaties.filter(({ sides }) => !(sides.includes(state.player) && sides.includes(aid.partner)));
       report(state, events, "council-aid-default", aid.city, "约定盟粮未能交割，江东终止通行与军援条约。", true);
     } else {
       state.factions[aid.partner].grain += 4;
       aid.remaining--;
+      remember(state, aid.partner, state.player, 9, "交付盟粮");
       aid.due += 3;
       if (!aid.remaining) aid.phase = "fulfilled";
       report(state, events, "council-aid-paid", aid.city, "依盟约支付 4 粮，尚余 " + aid.remaining + " 次。");
@@ -455,9 +475,9 @@ export function settleCouncilStory(world, state, events) {
   const supplied = cities.filter(({ foodReserve, publicOrder, key }) => foodReserve >= 35 && publicOrder >= 57 && !state.sieges[key]).length;
   data.rule.stable = stock.grain >= (data.policy?.retainGrain ?? 20) && stock.treasury >= (data.policy?.retainCoins ?? 20)
     && cities.length > 0 && supplied >= Math.ceil(cities.length * .55) ? Math.min(18, data.rule.stable + 1) : 0;
-  if (data.route && data.route.secured === null && own(state, "jiangxia") && state.turn - data.route.turn >= 18
-    && data.rule.stable >= 3 && (data.route.kind !== "alliance" || aid?.phase === "fulfilled")
-    && (data.route.kind !== "conserve" || data.route.truce > state.turn)) {
+  workOnDikes(state);
+  if (!data.chapterAt && progress(world,state).ready && !data.continued) data.chapterAt = state.turn;
+  if (data.route && data.route.secured === null && data.chapterAt && own(state, "jiangxia")) {
     data.route.secured = state.turn;
     report(state, events, "council-secured", "jiangxia", "江夏据点已稳。可继续安排交班、扩张，或从纪事结卷。");
   }
@@ -468,11 +488,17 @@ export function settleCouncilStory(world, state, events) {
 export function recordCouncilEnding(state, kind) {
   const data = state.council;
   const established = held(state).length >= data?.initialCities + 3 && Object.values(data?.transitions ?? {}).filter((item) => item.finished !== null).length >= 2;
-  const routes = { security: data?.route?.secured != null, conquest: established && data?.rule.stable >= 3,
+  const routes = { chapter: Boolean(data?.chapterAt && !data.route && !data.continued), security: data?.route?.secured != null, conquest: established && data?.rule.stable >= 3,
     reunite: data?.crisis?.resolved != null, handover: Boolean(data?.rule.handedAt) && data?.rule.stable >= 3 };
   if (!data || !routes[kind] || state.outcome !== "ongoing") throw new Error("本章条件尚未达成。");
+  const account=state.factions[state.player];
+  const hero=Object.values(state.officers).filter(o=>o.faction===state.player && !o.capturedBy)
+    .sort((a,b)=>b.merit-a.merit || b.governance-a.governance)[0];
+  const victory = { kind, turn:state.turn, generation:data.rule.generation, route:data.route?.kind ?? null,
+    people:held(state).reduce((sum,c)=>sum+population(c),0), cities:held(state).length, money:account.treasury,
+    grain:account.grain, hero:hero?.name ?? null, merit:hero?.merit ?? 0 };
   return { ...state, outcome: "victory", council: { ...data,
-    victories: [...data.victories, { kind, turn: state.turn, generation: data.rule.generation }].slice(-12), conclusion: kind } };
+    victories: [...data.victories, victory].slice(-12), conclusion: kind } };
 }
 
 export function resumeCouncilCampaign(state) {
@@ -483,6 +509,7 @@ export function resumeCouncilCampaign(state) {
   next.council.continued = true;
   next.council.rule.stable = 0;
   if (next.council.route) next.council.route = null;
+  delete next.council.chapterAt;
   return next;
 }
 
@@ -499,6 +526,8 @@ export function setCouncilRivals(state, choices) {
     const selected = has(rivalObjectives, pick?.choice);
     const fallback = faction.grain < 45 ? "reserve" : held(state, key).length <= 2 ? "bargain" : "pressure";
     state.council.rivals[key] = { choice: selected ? pick.choice : fallback, through: state.turn + 3,
+      focus: selected && pick.focus !== key && Object.hasOwn(state.factions, pick.focus) ? pick.focus : null,
+      reason: selected && typeof pick.reason === "string" ? pick.reason.slice(0,60) : "",
       source: selected ? "model" : pick?.source === "fallback" ? "fallback" : "rules" };
   }
 }
@@ -515,6 +544,15 @@ export function validateCouncil(state) {
   const faction = (key) => has(state.factions, key);
   const date = (turn) => integer(turn, row.opened, state.turn);
   const clearOrDate = (turn) => turn === null || date(turn);
+  if (row.books != null && (!Array.isArray(row.books) || row.books.length>12
+    || row.books.some(b=>!plain(b) || !date(b.turn) || !["start","grainStart","money","grain","taxes","harvest","wages","rations","orders","transport","other","otherGrain"].every(k=>Number.isFinite(b[k]))))) return false;
+  if (row.migrations != null && (!Array.isArray(row.migrations) || row.migrations.length>44
+    || row.migrations.some(m=>!plain(m)||!city(m.from)||!city(m.to)||!integer(m.people,1,310)))) return false;
+  if (row.plans != null && (!plain(row.plans) || !Object.entries(row.plans).every(([k,p])=>faction(k) && plain(p)
+    && (p.target===null || city(p.target)) && date(p.since) && typeof p.reason==="string"))) return false;
+  if (row.relations != null && (!plain(row.relations) || !Object.entries(row.relations).every(([k,r])=>faction(k) && plain(r)
+    && Object.entries(r).every(([to,m])=>faction(to)&&plain(m)&&date(m.turn)&&integer(m.trust,-100,100)&&typeof m.cause==="string")))) return false;
+  if (row.chapterAt != null && !date(row.chapterAt)) return false;
   return Object.values(row.fronts).every((priority) => integer(priority, 1, 3))
     && Object.entries(row.stores).every(([key, stock]) => city(key) && integer(stock, 0, 30))
     && Object.entries(row.transitions).every(([key, work]) => city(key) && plain(work) && has(recoveryPolicies, work.policy)

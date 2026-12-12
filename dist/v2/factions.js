@@ -1,3 +1,4 @@
+import { settleVolunteers } from "./households.js";
 // 经略三国 6.0 — 势力专属国运机制 / 四阶段史诗主线任务 / 附庸逼降纳贡与和平归并
 
 import {
@@ -111,8 +112,8 @@ export function activateFactionDoctrine(world, state) {
       .filter((c) => (cityByKey(world, c.key)?.links || []).some((nb) => next.cities[nb] && isHostileV2(next, player, next.cities[nb].owner)))
       .slice(0, 3);
     const targets = borderBoost.length ? borderBoost : own.slice(0, 2);
-    for (const c of targets) c.troops += 280;
-    detail = `全境治安 +14，${targets.map((c) => cityNameV2(world, c.key)).join("、")} 义勇来投各增兵 280 人！`;
+    for (const c of targets) settleVolunteers(next,c,280);
+    detail = next.council ? "全境治安 +14，前沿各有 280 名义勇入籍，须另行征募。" : `全境治安 +14，${targets.map((c) => cityNameV2(world, c.key)).join("、")} 义勇来投各增兵 280 人！`;
   } else if (doc.id === "wu") {
     fac.morale = clamp((fac.morale || 80) + 12, 40, 100);
     next.navalBuffUntil = next.turn + 9;

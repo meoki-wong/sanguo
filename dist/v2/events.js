@@ -1,3 +1,4 @@
+import { population, settleVolunteers } from "./households.js";
 // 经略三国 3.0 — 历史大事件分支抉择 / 汉帝奉迎 / 传国玉玺系统
 
 import {
@@ -76,11 +77,11 @@ export const HISTORICAL_EVENTS_V3 = [
     choices: [
       {
         label: "整备义军直指强敌",
-        hint: "全军士气 +10，首都增兵 650，与主要强敌进入厉兵秣马态势",
+        volunteers: true, hint: "全军士气 +10，首都增兵 650，与主要强敌进入厉兵秣马态势",
         apply: (_w, s) => {
           const pc = topPlayerCity(s);
           if (pc) {
-            pc.troops += 650;
+            settleVolunteers(s,pc,650);
             pc.morale = clamp(pc.morale + 10, 40, 100);
           }
           s.factions[s.player].morale = clamp(s.factions[s.player].morale + 10, 20, 100);
@@ -128,13 +129,13 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "截获西凉辎重充实军备",
-        hint: "国库 +60 钱，首都换装并增补骑兵 +500",
+        volunteers: true, hint: "国库 +60 钱，首都换装并增补骑兵 +500",
         apply: (_w, s) => {
           s.factions[s.player].treasury += 60;
           const pc = topPlayerCity(s);
           if (pc) {
             pc.troopType = "cavalry";
-            pc.troops += 500;
+            settleVolunteers(s,pc,500);
           }
           return "奇袭夺获西凉战马辎重，进账 60 钱并扩充铁骑 500 人！";
         },
@@ -166,11 +167,11 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "厉兵秣马准备直取帝都",
-        hint: "最接近前线城池募兵 +500、国库充盈 +30 钱备战",
+        volunteers: true, hint: "最接近前线城池募兵 +500、国库充盈 +30 钱备战",
         apply: (_w, s) => {
           s.factions[s.player].treasury += 30;
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 500;
+          if (pc) settleVolunteers(s,pc,500);
           return "厚积甲兵直指中原枢要，前线增兵 500 人。";
         },
       },
@@ -247,11 +248,11 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "轻骑突袭白狼山 · 威震塞北",
-        hint: "国运点 +22，前线主力增兵 +650、在野军团士气全满",
+        volunteers: true, hint: "国运点 +22，前线主力增兵 +650、在野军团士气全满",
         apply: (_w, s) => {
           s.doctrinePoints = clamp((s.doctrinePoints || 0) + 22, 0, 100);
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 650;
+          if (pc) settleVolunteers(s,pc,650);
           for (const a of s.armies || []) {
             if (a.faction === s.player) a.morale = 100;
           }
@@ -291,10 +292,10 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "广招乡勇先充前营",
-        hint: "首都立即募兵 +750 人",
+        volunteers: true, hint: "首都立即募兵 +750 人",
         apply: (_w, s) => {
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 750;
+          if (pc) settleVolunteers(s,pc,750);
           return "大募荆楚精锐 750 人充实战阵。";
         },
       },
@@ -325,10 +326,10 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "断桥阻敌 · 轻骑突围",
-        hint: "首都立即整编精骑 +600、在野军团战意 +50",
+        volunteers: true, hint: "首都立即整编精骑 +600、在野军团战意 +50",
         apply: (_w, s) => {
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 600;
+          if (pc) settleVolunteers(s,pc,600);
           for (const a of s.armies || []) {
             if (a.faction === s.player) a.rage = clamp((a.rage || 0) + 50, 0, 100);
           }
@@ -369,13 +370,13 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "水寨增筑楼船备战",
-        hint: "首都重配「水师」且兵力 +550、国库 +30 钱",
+        volunteers: true, hint: "首都重配「水师」且兵力 +550、国库 +30 钱",
         apply: (_w, s) => {
           s.factions[s.player].treasury += 30;
           const pc = topPlayerCity(s);
           if (pc) {
             pc.troopType = "navy";
-            pc.troops += 550;
+            settleVolunteers(s,pc,550);
           }
           return "水师整编就绪，艨艟战舰新增 550 精锐！";
         },
@@ -407,13 +408,13 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "密遣暗桩 · 谋取要冲",
-        hint: "变法点 +18，国运点 +15，前线重镇增兵 +450",
+        volunteers: true, hint: "变法点 +18，国运点 +15，前线重镇增兵 +450",
         apply: (_w, s) => {
           s.reformPoints = s.reformPoints || {};
           s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 18;
           s.doctrinePoints = clamp((s.doctrinePoints || 0) + 15, 0, 100);
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 450;
+          if (pc) settleVolunteers(s,pc,450);
           return "暗度陈仓蓄谋江汉，获变法点 +18、兵力增厚 +450！";
         },
       },
@@ -487,11 +488,11 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "慎防后翼 · 严备白衣渡江",
-        hint: "全境城防 +90，首都增兵 +550、国库 +40 钱",
+        volunteers: true, hint: "全境城防 +90，首都增兵 +550、国库 +40 钱",
         apply: (_w, s) => {
           s.factions[s.player].treasury += 40;
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 550;
+          if (pc) settleVolunteers(s,pc,550);
           for (const c of Object.values(s.cities)) {
             if (c.owner === s.player) c.wall = Math.min(c.wallMax + 60, c.wall + 90);
           }
@@ -562,12 +563,12 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "编练无当飞军充实前线",
-        hint: "首都立即添兵 +700（劲弩），全军士气 +8",
+        volunteers: true, hint: "首都立即添兵 +700（劲弩），全军士气 +8",
         apply: (_w, s) => {
           const pc = topPlayerCity(s);
           if (pc) {
             pc.troopType = "archer";
-            pc.troops += 700;
+            settleVolunteers(s,pc,700);
           }
           s.factions[s.player].morale = clamp(s.factions[s.player].morale + 8, 20, 100);
           return "收编南中精锐劲弩 700 人直赴北伐前营！";
@@ -604,13 +605,13 @@ export const HISTORICAL_EVENTS_V3 = [
       },
       {
         label: "渭滨屯田 · 厉兵持久",
-        hint: "国库 +70 钱、变法点 +20、首都增兵 +550",
+        volunteers: true, hint: "国库 +70 钱、变法点 +20、首都增兵 +550",
         apply: (_w, s) => {
           s.factions[s.player].treasury += 70;
           s.reformPoints = s.reformPoints || {};
           s.reformPoints[s.player] = (s.reformPoints[s.player] || 0) + 20;
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 550;
+          if (pc) settleVolunteers(s,pc,550);
           return "分兵屯田自给自足，国力根基稳如泰山！";
         },
       },
@@ -667,12 +668,12 @@ export const HISTORICAL_EVENTS_V3 = [
     choices: [
       {
         label: "开仓放粮赈抚流民 (-45石粮)",
-        hint: "全国民心 +10，各城守军士气 +6，募入青壮 +300",
+        volunteers: true, hint: "全国民心 +10，各城守军士气 +6，募入青壮 +300",
         apply: (_w, s) => {
           s.factions[s.player].grain = Math.max(0, s.factions[s.player].grain - 45);
           s.factions[s.player].morale = clamp(s.factions[s.player].morale + 10, 20, 100);
           const pc = topPlayerCity(s);
-          if (pc) pc.troops += 300;
+          if (pc) settleVolunteers(s,pc,300);
           for (const c of Object.values(s.cities)) {
             if (c.owner === s.player) c.morale = clamp(c.morale + 6, 30, 100);
           }
@@ -705,14 +706,14 @@ export const HISTORICAL_EVENTS_V3 = [
     choices: [
       {
         label: "购置霹雳冲车充前线 (-22钱)",
-        hint: "国库略支即刻添配高战力「攻城械」兵员 +450 与随军军粮 +50",
+        volunteers: true, hint: "国库略支即刻添配高战力「攻城械」兵员 +450 与随军军粮 +50",
         apply: (_w, s) => {
           if (s.factions[s.player].treasury >= 22) s.factions[s.player].treasury -= 22;
           s.factions[s.player].grain += 50;
           const pc = topPlayerCity(s);
           if (pc) {
             pc.troopType = "siege";
-            pc.troops += 450;
+            settleVolunteers(s,pc,450);
           }
           return "豪商运抵良木铁石，前线添置攻城重械 450 人份及军粮 50 石！";
         },
@@ -805,7 +806,7 @@ export function maybeTriggerEvent(world, state, events = []) {
       speakerRole: def.speakerRole || null,
       turn: state.turn,
       text: bodyText,
-      choices: def.choices.map((c) => ({ label: c.label, hint: c.hint })),
+      choices: def.choices.map((c) => ({ label: c.label, hint: state.council && c.volunteers ? c.hint.replace(/立即|即刻/g,"")+"（义勇先入民籍，须另行征募）" : c.hint })),
     };
     if (Array.isArray(events)) {
       events.push({
@@ -828,7 +829,11 @@ export function resolveEventChoice(world, state, choiceIndex = 0) {
   const choice = def?.choices?.[choiceIndex];
   if (!choice) throw new Error("无效的事件抉择项。");
 
-  const outcomeTxt = choice.apply(world, next);
+  let outcomeTxt = choice.apply(world, next);
+  if (next.council) {
+    const arrivals=Object.values(next.cities).reduce((sum,c)=>sum+population(c)-population(state.cities[c.key]),0);
+    if (arrivals>0) outcomeTxt=choice.label+"。"+arrivals+" 名义勇已入民籍，仍须征募编练。";
+  }
   next.pendingEvent = null;
   const ev = {
     turn: next.turn,
@@ -886,10 +891,10 @@ export function issueImperialEdict(world, state, edictId, targetFaction = null) 
     const bestOwn = topPlayerCity(next);
     const targets = [emp, bestOwn].filter((c, i, arr) => c && arr.indexOf(c) === i);
     for (const c of targets) {
-      c.troops += 600;
+      settleVolunteers(next,c,600);
       c.morale = clamp(c.morale + 10, 30, 100);
     }
-    msg = `🚩 天子诏募天下勤王！${targets.map((c) => cityNameV2(world, c.key)).join("、")}各增精锐 600 人、士气大振！`;
+    msg = next.council ? "勤王义勇各六百人已登记入籍，仍需编练。守军士气提高。" : `🚩 天子诏募天下勤王！${targets.map((c) => cityNameV2(world, c.key)).join("、")}各增精锐 600 人、士气大振！`;
   }
 
   next.edictCooldown = 9;

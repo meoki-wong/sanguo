@@ -3,7 +3,7 @@ import {
 } from "./constants.js";
 import { trainingTierFor } from "./warfare.js";
 
-export function assessExpedition(world, state, { from, to, troops, troopType, officer, formation, initiative = 1 }) {
+export function assessExpedition(world, state, { from, to, troops, troopType, officer, formation, initiative = 1, jointTroops = 0 }) {
   const city = state.cities[from];
   const target = state.cities[to];
   const forecast = forecastDispatch(world, state, { from, to, troops, troopType, officer, formation });
@@ -32,7 +32,7 @@ export function assessExpedition(world, state, { from, to, troops, troopType, of
     const fort = state.forts?.[edgeKey(forecast.route[i - 1], forecast.route[i])];
     if (fort?.hp > 0 && isHostileV2(state, city.owner, fort.faction)) blockedRoads++;
   }
-  let support = 0;
+  let support = jointTroops * .68;
   let relief = 0;
   for (const army of state.armies) {
     if (army.targetCity !== to || army.supplyCut || !army.troops || army.stance === "retreat") continue;

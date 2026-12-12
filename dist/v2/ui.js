@@ -1,3 +1,5 @@
+import { threeMonthCost } from "./aftermath.js";
+import { population, productivity } from "./households.js";
 // 经略三国 7.0 — 会战战术沙盘 / 名将水墨立绘 / 动态外交使节 / 四脉变法与特种兵 / 潜伏暗桩谍网 / 动态天象
 
 import {
@@ -863,6 +865,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
               <span class="v2-muted" style="font-size:0.73rem">壮丁池 <strong style="color:var(--ink)">${(city.manpower ?? 0).toLocaleString()}/${mpStats.max.toLocaleString()}</strong>（月增+${mpStats.monthlyGain}）</span>
               <span class="v2-badge" style="color:${trTier.color}">${trTier.icon} ${esc(trTier.name)} ${Math.round(city.training ?? 50)}</span>
             </div>
+            <div class="v2-muted">民籍 ${population(city).toLocaleString()} · 生产力 ${Math.round(productivity(city)*100)}%${recPrev.ok ? " · 募后约 "+Math.round(productivity({...city,civilians:population(city)-recPrev.amount,lostLabor:(city.lostLabor||0)+recPrev.amount})*100)+"%" : ""}</div>
             <div class="v8-recruit-actions">
               <button type="button" class="v2-btn secondary" id="btn-city-recruit" ${recPrev.ok ? "" : "disabled"} title="${esc(recPrev.reason || RECRUIT_MODES_V8.regular.summary)}">
                 常规募兵 ${recPrev.ok ? `${recPrev.amount} 人` : ""}
@@ -942,7 +945,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           </div>
           ${smartPrev.ok ? `
             <div class="v2-forecast-line ${smartPrev.forecast.counter.relation}">
-              自动择将：<strong>${esc(smartPrev.officer.name)}</strong>${smartPrev.deputy ? ` + 副将 <strong>${esc(smartPrev.deputy.name)}</strong>` : ""} · <strong>${smartPrev.troops.toLocaleString()} 人</strong> · ${smartPrev.forecast.dekads} 旬抵达 · 耗粮 ${smartPrev.forecast.grainCost} 石
+              自动择将：<strong>${esc(smartPrev.officer.name)}</strong>${smartPrev.deputy ? ` + 副将 <strong>${esc(smartPrev.deputy.name)}</strong>` : ""} · <strong>${smartPrev.troops.toLocaleString()} 人</strong> · ${smartPrev.forecast.dekads} 旬抵达 · 耗粮 ${smartPrev.forecast.grainCost} 石<br>${threeMonthCost(state,city,smartPrev.troops)}
               ${smartPlan ? `<br>${esc(readiness(smartPlan))}` : ""}
             </div>` : `<div class="v2-forecast-line countered">${esc(smartPrev.reason || "暂不可出征")}</div>`}
           <button type="button" class="v2-btn primary" id="btn-smart-dispatch" ${smartPrev.ok ? "" : "disabled"}>
@@ -1580,6 +1583,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const city = state.cities[selectedCity];
     subject.textContent = cityNameV2(world, selectedCity) + " · " + factionNameV2(world, state, city.owner) + " · " + city.troops.toLocaleString() + " 兵";
     renderCityInspector(state, selectedCity);
+    const recent = state.battleReports?.find(r=>r.locationKey===selectedCity);
+    if (recent) {
+      const link=document.createElement("button");
+      link.type="button";
+      link.id="city-last-battle";
+      link.className="v2-btn secondary";
+      link.textContent="此地战报 · "+recent.title;
+      link.onclick=()=>renderBattleDialog(recent.id);
+      inspectorBody.prepend(link);
+    }
     if (state.council?.transitions[selectedCity]) {
       const city = selectedCity;
       const recovery = document.createElement("button");
@@ -1639,7 +1652,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           <p class="v2-muted" style="font-size:0.74rem">${esc(doc.passiveDesc)}</p>
           <div class="v2-bar wall"><i style="width:${Math.min(100, docPts)}%"></i></div>
           <div class="v2-recruit-row">
-            <span class="v2-muted" style="font-size:0.74rem">${esc(doc.skillDesc)}</span>
+            <span class="v2-muted" style="font-size:0.74rem">${esc(state.council && doc.id==="shu" ? "治安 +14、民心 +10，至多三座前沿城池各登记 280 名义勇，另行征募。" : doc.skillDesc)}</span>
             <button type="button" class="v2-btn primary" id="btn-activate-doctrine" ${(docPts < doc.skillCost || docCd > 0) ? "disabled" : ""}>
               ${docCd > 0 ? `冷却余 ${docCd} 旬` : `${doc.icon} 发动「${esc(doc.skillName)}」(${doc.skillCost}运)`}
             </button>
@@ -1887,7 +1900,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <div style="display:flex;flex-wrap:wrap;gap:0.4rem">
               ${Object.values(EMPEROR_EDICTS_V3).map((ed) => {
                 const blocked = (state.edictCooldown || 0) > 0 || treasury < ed.cost || (ed.requiresTarget && !edictTarget);
-                return `<button type="button" class="v2-btn secondary" data-issue-edict="${esc(ed.id)}" ${blocked ? "disabled" : ""} title="${esc(ed.summary)}">${ed.icon} ${esc(ed.name)} (${ed.cost}钱)</button>`;
+                return `<button type="button" class="v2-btn secondary" data-issue-edict="${esc(ed.id)}" ${blocked ? "disabled" : ""} title="${esc(state.council && ed.id==="edict_levy" ? "都城和首都各登记 600 名义勇，另行征募，守军士气 +10。" : ed.summary)}">${ed.icon} ${esc(ed.name)} (${ed.cost}钱)</button>`;
               }).join("")}
             </div>` : ""}
         </div>`;
@@ -3268,7 +3281,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       coordDraft = { target: null, origins: [], sync: true, formation: "heyi" };
       replayIndex = -1;
       edictTarget = null;
-      onNewGame(next);
+      if (onNewGame(next) === false) return;
       closeDialogSafe(dialog);
       mapApi.fitAll();
       showTicker(`新局开启：${eraByYearV2(world, next.year).title} · ${factionNameV2(world, next, next.player)}`);
@@ -3296,7 +3309,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         coordDraft = { target: null, origins: [], sync: true, formation: "heyi" };
         replayIndex = -1;
         edictTarget = null;
-        onNewGame(loaded);
+        if (onNewGame(loaded) === false) return;
         closeDialogSafe(dialog);
         showTicker("已载入存档，继续经略九州！");
       } catch (err) {
@@ -3349,7 +3362,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           coordDraft = { target: null, origins: [], sync: true, formation: "heyi" };
           replayIndex = -1;
           edictTarget = null;
-          onNewGame(loaded);
+          if (onNewGame(loaded) === false) return;
           closeDialogSafe(dialog);
           mapApi.fitAll();
           showTicker(`📂 已自 ${sid.replace("slot", "")}号存档位恢复战局！`);
@@ -3929,7 +3942,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           <button type="button" class="v2-btn quiet" data-national-battle="1">接战</button>
           <button type="button" class="v2-btn quiet" data-national-battle="2">战果</button>
         </div>
-        ${rep.occupied ? `<p>战后由 ${esc(factionNameV2(world, state, rep.occupied))} 接管。</p>` : ""}
+        ${rep.occupied ? `<p>战后由 ${esc(factionNameV2(world, state, rep.occupied === true ? rep.winnerFaction : rep.occupied))} 接管。</p>` : ""}
       </section>
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.4rem">
         <div style="display:flex;align-items:center;gap:0.45rem;font-size:0.86rem">
@@ -3968,6 +3981,22 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           </div>` : ""}
       </div>`;
 
+    if (rep.aftermath) {
+      const block = document.createElement("section");
+      block.className="national-card";
+      const owner = key => factionNameV2(world,state,key);
+      const data=rep.aftermath;
+      const title = document.createElement("h3");
+      title.textContent = data.owner ? "此役之后　"+owner(data.prior)+(data.owner!==data.prior ? " → "+owner(data.owner) : "守有")+" · 城防 "+data.wall : "此役之后";
+      block.append(title);
+      for (const side of data.sides) {
+        const row=document.createElement("p");
+        row.textContent=owner(side.faction)+"　折损 "+side.losses+" · 抚恤 "+side.paid+"/"+side.due+" 钱 · 厌战 +"+side.fatigue
+          +(side.officer ? " · "+side.officer+(side.captured ? "被俘" : "忠诚 "+side.loyalty) : "");
+        block.append(row);
+      }
+      battle.firstElementChild.after(block);
+    }
     openDialogSafe(dialog);
     setScene();
     for (const control of battle.querySelectorAll("[data-national-battle]")) control.onclick = () => setScene(Number(control.dataset.nationalBattle));

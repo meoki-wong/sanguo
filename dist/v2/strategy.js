@@ -1,0 +1,118 @@
+import { activeTreaty, cityByKey, clamp, isHostileV2 } from "./constants.js";
+
+export const intentions = { recover: "休养补损", relieve: "驰援解围", muster: "合兵备战", balance: "联合制衡", march: "谋取边郡", trade: "通商修好" };
+
+export function remember(state, who, other, shift, cause) {
+  if (!state.council || who === other || !state.factions[who] || !state.factions[other]) return;
+  const memory = (state.council.relations ??= {});
+  const row = (memory[who] ??= {});
+  const prior = row[other];
+  row[other] = { trust: clamp((prior?.trust || 0) + shift,-100,100), cause, turn: state.turn };
+}
+
+export function trust(state, who, other) {
+  return state.council?.relations?.[who]?.[other]?.trust ?? 0;
+}
+
+export function recordBorderChanges(state, before) {
+  if (!state.council) return;
+  for (const city of Object.values(state.cities)) {
+    const prior = before.cities[city.key].owner;
+    if (prior === city.owner) continue;
+    city.devastation = Math.min(90, (city.devastation || 0) + 20);
+    remember(state, prior, city.owner, -38, "夺取我境");
+    for (const side of Object.keys(state.factions)) {
+      if (side === prior || activeTreaty(state, side, city.owner)) continue;
+      remember(state, side, city.owner, -6, "攻城扩张");
+    }
+    const injured = state.factions[prior];
+    const scale = Object.values(before.cities).filter(c=>c.owner===prior).length;
+    injured.fatigue = Math.min(100, (injured.fatigue || 0) + Math.ceil(22 / Math.sqrt(scale)));
+    injured.regroup = city.key;
+  }
+}
+
+function negotiate(state, fk, leader, strengths, events) {
+  const fac = state.factions[fk];
+  const partner = Object.keys(strengths).find(k => ![fk,leader,state.player].includes(k)
+    && strengths[k] < strengths[leader] && !activeTreaty(state,k,fk) && isHostileV2(state,k,fk)
+    && !activeTreaty(state,k,leader) && trust(state,k,fk) >= -8 && trust(state,fk,k) >= -8
+    && !state.armies.some(a => [fk,k].includes(a.faction) && [k,fk].includes(state.cities[a.targetCity]?.owner)
+      && a.stance === "attack"));
+  if (!partner || fac.treasury < 65 || state.treaties.some(t => t.sides.includes(fk) && t.kind === "alliance" && t.expires > state.turn)) return;
+  fac.treasury -= 16;
+  state.factions[partner].treasury += 16;
+  state.treaties.push({ sides: [fk,partner], kind: "alliance", expires: state.turn + 27 });
+  remember(state, partner, fk, 18, "互为声援");
+  remember(state, fk, partner, 12, "共拒强邻");
+  events.push({ kind: "diplomacy", faction: fk, turn: state.turn, text: fac.name + "与" + state.factions[partner].name
+    + "相约通行二十七旬，共同牵制" + state.factions[leader].name + "。" });
+}
+
+export function reviewStrategies(world, state, events) {
+  if (!state.council) return;
+  const towns = Object.values(state.cities);
+  const strength = {};
+  for (const c of towns) strength[c.owner] = (strength[c.owner] || 0) + 1;
+  const leader = Object.keys(strength).sort((a,b) => strength[b] - strength[a])[0];
+  const plans = (state.council.plans ??= {});
+  for (const [fk, size] of Object.entries(strength)) {
+    if (fk === state.player) continue;
+    const fac = state.factions[fk];
+    const last = plans[fk];
+    const aim = state.council.rivals[fk];
+    const here = towns.filter(c => c.owner === fk);
+    const siege = here.find(c => state.sieges[c.key]);
+    const short = state.armies.some(a => a.faction === fk && a.supplyCut && a.troops > 0);
+    const tired = (fac.fatigue || 0) >= 48 || (fac.regroup && fac.fatigue > 8);
+    if (!tired) delete fac.regroup;
+    const recover = tired || short || fac.grain < 40 || fac.treasury < 12 || aim?.choice === "reserve";
+    const enemy = fk !== leader && isHostileV2(state,fk,leader)
+      && (strength[leader] >= Math.max(size * 1.6,15) || trust(state,fk,leader) <= -24);
+    const retain = last && state.turn < last.since + 12;
+    const opportunities = [];
+    for (const base of here) {
+      for (const key of cityByKey(world, base.key).links) {
+        const target = state.cities[key];
+        if (!target || !isHostileV2(state,fk,target.owner)) continue;
+        const score = base.troops - target.troops - target.wall * .6 - trust(state,fk,target.owner) * 20
+          + (enemy && target.owner === leader ? 1300 : 0) + (retain && last.target === key ? 1800 : 0)
+          + (aim?.focus === target.owner ? 1100 : 0) + (base.commander ? 280 : 0);
+        opportunities.push({ base, target, score });
+      }
+    }
+    const best = opportunities.sort((a,b) => b.score - a.score)[0];
+    const needsMen = best && best.base.troops < 1.6 * best.target.troops + 650;
+    const kind = siege ? "relieve" : recover ? "recover" : !best ? "trade" : enemy && best.target.owner === leader
+      ? "balance" : needsMen ? "muster" : "march";
+    const reason = siege ? "辖城被围" : short ? "粮道被截" : tired ? (fac.regroup ? "失地整军" : "久战民疲")
+      : recover ? "优先补仓" : !best ? "边境已有和约" : kind === "balance" ? "强邻扩张"
+        : trust(state,fk,best.target.owner) < -15 ? "报复旧怨" : needsMen ? "前军尚弱" : "边郡可取";
+    const target = siege?.key || best?.target.key || null;
+    const same = last?.kind === kind && last.target === target;
+    plans[fk] = { kind, reason, target, base: best?.base.key || null, since: same ? last.since : state.turn,
+      before: same ? last.before : last?.kind || null, enemy: best?.target.owner ?? null };
+    fac.law = recover || here.some(c => c.publicOrder < 55) ? "relief" : fac.grain < 75 ? "transport" : "ordinary";
+    if (!state.turn || state.turn % 3) continue;
+    if (enemy && !siege && (aim?.choice === "bargain" || strength[leader] >= size * 2)) negotiate(state, fk, leader, strength, events);
+    if (!recover && !siege && best && best.base.training < 82 && fac.grain >= 66 && fac.treasury >= 55) {
+      fac.treasury -= 16;
+      fac.grain -= 12;
+      best.base.training = Math.min(90, best.base.training + 10);
+    }
+    if (fac.regroup && here.some(c => c.publicOrder < 48) && fac.treasury >= 40) {
+      fac.treasury -= 14;
+      const trouble = here.find(c => c.publicOrder < 48);
+      trouble.publicOrder += 12;
+    }
+  }
+}
+
+// No free reinforcements. A concentration uses the same march and relief orders as a siege.
+export function musterTarget(state, fk) {
+  const plan = state.council?.plans?.[fk];
+  if (!plan || !["balance","muster","march"].includes(plan.kind)) return null;
+  const base = state.cities[plan.base];
+  if (!base || base.owner !== fk || base.troops >= 4800 || state.sieges[plan.base]) return null;
+  return base;
+}

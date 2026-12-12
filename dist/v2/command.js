@@ -1,3 +1,4 @@
+import { chapter } from "./chapters.js";
 import { campaignRoutes, councilPresets, mandates } from "./national-council.js";
 import { cityNameV2, eraByYearV2, factionNameV2, formatCalendar } from "./constants.js";
 import { estimateFactionEconomy } from "./court.js";
@@ -11,8 +12,12 @@ export function nextDecision(state, incoming) {
   const opening = state.year === 208 && state.player === "liu" && !data.continued && state.cities.jiangxia.owner === state.player;
   const urgent = data.receipts.find(note => note.urgent && !note.seen);
   if (incoming) return ["边境告急", "查看来敌、城粮和援军，再决定是否调兵。", "前往城池", "threat"];
+  if (Object.values(state.officers).some(o=>o.faction===state.player && o.warnedAt!=null && o.loyalty<45))
+    return ["臣心离散","有人打算另投他主，若重臣手握兵权，还可能携城自立。","召见臣属","house"];
   if (urgent) return ["军政待决", urgent.text, "处理急报", "pending"];
   if (opening && !route) return ["江夏立足", "孤城临江。借吴兵会削弱柴桑，独守消耗钱粮，议和要先留出预备兵。", "选择立足方略", "brief"];
+  if (opening && route?.kind==="alliance" && ["failed","default"].includes(data.aid?.phase))
+    return ["吴援已断","可转为自守，备齐 12 钱、18 粮并调派壮丁修堤。","改定守策","brief"];
   if (opening && route?.kind === "conserve" && !(route.truce > state.turn) && route.secured == null)
     return ["荆襄议和", "在江夏保有至少千人和四分之一城粮，备好 24 钱、12 粮赴曹营议和。", "查看条款", "brief"];
   if (!data.policy) return ["定国策，授职权", "预演下月收支，决定交给重臣的事务。军团进攻目标由你指定。", "制定国策与委任", "policy"];
@@ -22,11 +27,14 @@ export function nextDecision(state, incoming) {
     const status = route.kind === "alliance" ? ({ march: "吴援在途", stationed: "尚欠盟粮 " + aid.remaining * 4,
       fulfilled: "盟约已履行", default: "盟粮违约", failed: "援军失联" })[aid.phase]
       : route.kind === "conserve" ? "停战余 " + (route.truce - state.turn) + " 旬" : "守住江夏";
-    return [campaignRoutes[route.kind].label, status + "。已守 " + (state.turn - route.turn) + " / 18 旬，连续安定 "
+    const goal = route.kind === "defense" ? "堤防 " + (route.works||0) + "/7 段" : route.kind === "conserve" ? "安置民户" : "按期交粮";
+    return [campaignRoutes[route.kind].label, status + "。" + goal + "，连续安定 "
       + Math.min(3, data.rule.stable) + " / 3 月。", "查看战役进展", "brief"];
   }
   const tasks = Object.values(data.transitions).filter(row => row.finished == null && !row.signed);
   if (tasks.length) return ["战后接管", tasks.length + " 座城池等待你确定接管方式。", "选择接管方案", "pending"];
+  if (data.chapterAt && !data.continued) return [chapter(state).name+" · 功成","国势已定。可在纪事结卷并保留原战局。","查看纪事","journal"];
+  if (!data.continued) return [chapter(state).name, chapter(state).aim, "查看战役进展", "brief"];
   if (state.corps.length) return ["督理战区", "查看各军团的执行情况、受限原因与拨款优先级。", "调配战区资源", "fronts"];
   return ["划分军政辖区", "州牧照管地方，军团负责守备、调运或进取。可从一处边境开始。", "委任都督与州牧", "delegate"];
 }
@@ -89,8 +97,8 @@ export function renderCommand(body, world, state, actions) {
   receipt.append(node("small", "", (last ? formatCalendar(state.year, last.turn).short + "  ·  " : "") + "执行回报  ›"),
     node("span", "", last?.text?.replace("军机自动理政 · ", "") || "委任事务按月执行。点此查看军政待决。"));
   const quick = node("div", "cmd-tools");
-  for (const [title, handler] of [["辖城 " + economy.cityCount, actions.cities], ["军团 " + state.corps.length, () => actions.open("delegate")],
-    ["外交", actions.diplomacy], ["纪事", () => actions.open("journal")]]) quick.append(button("v2-btn quiet", title, handler));
+  for (const [title, handler] of [["辖城 " + economy.cityCount, actions.cities], ["战区 " + state.corps.length, () => actions.open("fronts")],
+    ["民生", () => actions.open("people")], ["诸侯", () => actions.open("rivals")]]) quick.append(button("v2-btn quiet", title, handler));
   body.replaceChildren(hero, lead, rule, receipt, quick);
   return name + "  ·  " + current + "  ·  " + (actions.incoming ? cityNameV2(world, actions.incoming.to) + "告急" : title);
 }

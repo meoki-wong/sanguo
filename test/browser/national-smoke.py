@@ -45,8 +45,10 @@ def playing(browser, url, width, height, fixture=None):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
-    page.locator(".v2-city-pin:not([hidden])").first.wait_for()
     tap = lambda element: element.tap() if mobile else element.click()
+    page.locator("#entry-quick").wait_for()
+    tap(page.locator("#entry-continue" if page.locator("#entry-continue").count() else "#entry-quick"))
+    page.locator(".v2-city-pin:not([hidden])").first.wait_for()
     return context, page, tap, errors
 
 
@@ -106,6 +108,7 @@ def main_route(browser, url, width, height, route="alliance"):
     assert desk.locator('[name="apiKey"]').get_attribute("type") == "password"
     assert desk.locator('[name="baseUrl"]').input_value() == ""
     page.reload()
+    tap(page.locator("#entry-continue"))
     page.locator(".v2-city-pin:not([hidden])").first.wait_for()
     assert save(page)["council"]["victories"][0]["kind"] == "security"
     shared["fit"](page, "html")
@@ -178,7 +181,13 @@ def battlefield(browser, url, width, height):
     tap(page.locator("#tac-autofinish"))
     assert page.locator(".v7-tactical-cmds").is_hidden()
     tap(page.locator("#tac-result-slot button").first)
-    assert save(page)["battleReports"][0]["terrain"]
+    report = save(page)["battleReports"][0]
+    assert report["terrain"] and len(report["aftermath"]["sides"]) == 2
+    page.wait_for_timeout(400)
+    tap(page.locator('[data-city="' + report["locationKey"] + '"]'))
+    tap(page.locator("#city-last-battle"))
+    tap(page.locator('[data-national-battle="2"]'))
+    assert "抚恤" in page.locator("#battle-body").inner_text()
     assert not errors, errors
     context.close()
     print(width, height, "写实会战浏览器渲染、速决和战报落盘", flush=True)
@@ -266,6 +275,8 @@ def command_checks(browser, url, width, height):
     click("#menu-start-game")
     assert save(page)["year"] == 199 and save(page)["player"] == "cao"
     click("#mob-nav-corps" if mobile else ".cmd-tools button:nth-child(2)")
+    if not mobile:
+        tap(control("corps"))
     assert page.locator("#new-corps-mission").input_value() == "defend"
     assert not page.locator("#new-corps-recruit").is_checked()
     click("#btn-create-corps")
@@ -282,6 +293,7 @@ def command_checks(browser, url, width, height):
     click('[data-slot-load="slot1"]')
     assert save(page)["turn"] == 4 and save(page)["player"] == "liu"
     page.reload()
+    tap(page.locator("#entry-continue"))
     page.locator(".v2-city-pin:not([hidden])").first.wait_for()
     assert save(page)["autoGovernance"] == state["autoGovernance"]
     shared["fit"](page, "html")

@@ -1,3 +1,4 @@
+import { lawFor, productivity } from "./households.js";
 // 经略三国 4.0 — 郡国农商基建 / 税率与公共秩序 / 朝堂六卿官职 / 威望晋爵与三足鼎立
 
 import {
@@ -612,8 +613,10 @@ export function estimateFactionEconomy(state, factionKey) {
     const assessment = councilYield(state, city.key);
     const localOrder = state.council ? .65 + (city.publicOrder ?? 78) * .0035 : 1;
     const working = state.council ? (city.construction ? .88 : city.recruitment ? .90 : 1) : 1;
-    grossTreasury += Math.floor(cT * assessment * localOrder * working);
-    grossGrain += Math.floor(cG * assessment * localOrder * working);
+    const labor = state.council ? productivity(city) : 1;
+    const law = lawFor(state, factionKey);
+    grossTreasury += Math.floor(cT * assessment * localOrder * working * labor * law.tax);
+    grossGrain += Math.floor(cG * assessment * localOrder * working * labor * law.harvest);
   }
 
   let fieldTroops = 0;
@@ -626,16 +629,24 @@ export function estimateFactionEconomy(state, factionKey) {
   const corruptionRate = clamp(rawCorruption - court.corruptionCut - academyCut - refCorruptionCut, 0, 0.35);
   const corruptionLoss = Math.round(grossTreasury * corruptionRate);
 
-  const upkeepTreasury = Math.round(((garrisonTroops * 1.9 + fieldTroops * 3.6) / 1000) * court.upkeepDiscount);
-  const upkeepGrain = Math.round(((garrisonTroops * 2.1 + fieldTroops * 3.9) / 1000) * court.upkeepDiscount);
+  const logistics = state.council ? 1.55 + (fac.fatigue || 0) / 40 : 1;
+  const upkeepTreasury = Math.round(((garrisonTroops * 1.9 + fieldTroops * 3.6 * logistics) / 1000) * court.upkeepDiscount);
+  const upkeepGrain = Math.round(((garrisonTroops * 2.1 + fieldTroops * 3.9 * logistics) / 1000) * court.upkeepDiscount);
 
-  const netTreasury = grossTreasury - corruptionLoss - upkeepTreasury;
-  const netGrain = grossGrain - upkeepGrain;
+  // County officials and grain transit scale with land held and active theaters. The capital is exempt.
+  const districts = state.council ? Math.max(0,cityCount - 1) : 0;
+  const fatigue = (fac.fatigue || 0) / 100;
+  const administration = Math.round(districts * (5 + Math.min(4,districts*.23) + fatigue*7));
+  const distribution = Math.round(districts * (6 + Math.min(5,districts*.3) + fatigue*10));
+  const spoilage = state.council ? Math.ceil(Math.max(0,fac.grain - 350 - 55*cityCount - totalDev*8) * .12) : 0;
+  const netTreasury = grossTreasury - corruptionLoss - upkeepTreasury - administration;
+  const netGrain = grossGrain - upkeepGrain - distribution - spoilage;
   const avgOrder = cityCount ? Math.round(orderSum / cityCount) : 80;
   const prestige = computeFactionPrestige(state, factionKey);
 
   return {
     grossTreasury,
+    administration, distribution, spoilage,
     upkeepTreasury,
     corruptionLoss,
     netTreasury,

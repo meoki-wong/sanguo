@@ -478,6 +478,10 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
   const terrain = spec.terrain || "plain";
   const landscape = new Image();
   landscape.src = new URL("../assets/century-battlefield.webp", import.meta.url);
+  const field = new Image();
+  field.src = new URL("../assets/autumn-field.webp",import.meta.url);
+  const hosts = new Image();
+  hosts.src = new URL("../assets/hosts.webp",import.meta.url);
   const formations = new Image();
   formations.src = new URL("../assets/battle-formations.webp", import.meta.url);
   const formationFrames = {
@@ -776,7 +780,6 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       };
       sim.nextTelegraphAt = sim.elapsed + 6.4;
       sound?.play?.("alert");
-      addCallout(`⚠️ 敌将蓄力「${eArt.name}」! 伏兵可破招!`, 360, 56, "#ff7b6b", true);
     } else if (sim.telegraph && sim.elapsed >= sim.telegraph.firesAt) {
       const fired = sim.telegraph;
       sim.telegraph = null;
@@ -837,7 +840,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const cellW = landscape.naturalWidth / 2;
       const cellH = landscape.naturalHeight / 2;
       const visibleH = Math.min(cellH - 2, cellW * H / W);
-      ctx.drawImage(landscape, col * cellW + 1, row * cellH + (cellH - visibleH) * .65, cellW - 2, visibleH, 0, 0, W, H);
+      if (!isSiege && terrain === "plain" && field.naturalWidth) ctx.drawImage(field,0,0,W,H);
+      else ctx.drawImage(landscape, col * cellW + 1, row * cellH + (cellH - visibleH) * .65, cellW - 2, visibleH, 0, 0, W, H);
       const light = ctx.createLinearGradient(0, 0, 0, H);
       light.addColorStop(0, "#1a211b69");
       light.addColorStop(.55, "#171e171a");
@@ -905,10 +909,10 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       ctx.strokeStyle = wallRatio > 0 ? "#d9c298" : "#ff6b4a";
       ctx.lineWidth = 2;
       ctx.strokeRect(wx - 12, 42, 24, H - 84);
-      ctx.font = "700 11px sans-serif";
+      ctx.font = "700 21px sans-serif";
       ctx.fillStyle = "#f4dfb3";
       ctx.textAlign = "center";
-      ctx.fillText(wallRatio > 0 ? `城防 ${Math.round(sim.wall)}` : "城垣已破!", wx, 30);
+      if (!sim.telegraph) ctx.fillText(wallRatio > 0 ? `城防 ${Math.round(sim.wall)}` : "城垣已破!", wx, 30);
       ctx.restore();
     }
 
@@ -918,15 +922,15 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       ctx.save();
       ctx.fillStyle = `rgba(224, 68, 52, ${0.1 + pct * 0.14})`;
       ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "rgba(24, 14, 12, 0.9)";
-      ctx.fillRect(W * 0.5 - 155, 10, 310, 24);
-      ctx.fillStyle = "#e85844";
-      ctx.fillRect(W * 0.5 - 153, 12, 306 * pct, 20);
-      ctx.font = "700 12px sans-serif";
-      ctx.fillStyle = "#fff";
+      ctx.fillStyle = "rgba(29, 15, 11, .96)";
+      ctx.fillRect(94, 5, W - 188, 42);
+      ctx.fillStyle = "#ff8465";
+      ctx.fillRect(94, 43, (W - 188) * pct, 4);
+      ctx.font = "700 24px sans-serif";
+      ctx.fillStyle = "#fff4d6";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`⚠️ 敌将蓄力【${sim.telegraph.name}】· 点「伏兵破招」打断！`, W * 0.5, 22);
+      ctx.fillText(`敌将蓄力「${sim.telegraph.name}」· 可用伏兵破招`, W / 2, 25, W - 206);
       ctx.restore();
     }
 
@@ -955,19 +959,26 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       ctx.ellipse(sx, sy + 14, 20, 7, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      const size = (42 + 14 * frac) * (.76 + sy / (H * 2));
-      if (formations.naturalWidth) {
-        const frame = formationFrames[sq.type] || formationFrames.infantry;
+      const size = (44 + 19 * frac) * (.76 + sy / (H * 2));
+      // A river port can be besieged on land. Show its crews ashore at the walls.
+      const figure = sq.type === "navy" && (isSiege || terrain !== "river") ? "archer" : sq.type;
+      const useHost = hosts.naturalWidth && figure !== "navy";
+      if (useHost || formations.naturalWidth) {
+        const frame = formationFrames[figure] || formationFrames.infantry;
         ctx.save();
         ctx.translate(sx, sy + 9);
         if (sq.side === "enemy") ctx.scale(-1, 1);
         const unitHeight = size * frame[3] / frame[2];
-        ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
+        if (useHost) {
+          const w=hosts.naturalWidth/2, h=hosts.naturalHeight/2;
+          const lane = figure === "cavalry" ? 1 : figure === "archer" ? 2 : 0;
+          ctx.drawImage(hosts,w*(lane%2)+1,lane===2?h:0,w-2,h-2,-size*.5,-size,size,size);
+        } else ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
         ctx.restore();
         canvas.dataset.formations = "painted";
       } else {
         ctx.textAlign = "center";
-        ctx.fillText(sq.icon, sx, sy);
+        ctx.fillText(figure === sq.type ? sq.icon : "卒", sx, sy);
       }
       ctx.fillStyle = sq.color;
       ctx.fillRect(sx - 11, sy + 9, 22, 3);
@@ -1007,7 +1018,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const alpha = clamp(1 - c.age / c.dur, 0, 1);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = c.big ? "800 17px 'Songti SC', serif" : "700 13px sans-serif";
+      ctx.font = c.big ? "800 22px 'Songti SC', serif" : "700 17px sans-serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#14100c";
       ctx.fillText(c.text, c.x + 1.5, c.y + 1.5);

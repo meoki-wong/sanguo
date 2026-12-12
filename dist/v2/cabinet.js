@@ -426,8 +426,10 @@ export function runAutoGovernanceMonthly(world, state, events = [], helpers = {}
     if (hero && (helpers.funded || money() >= 48)) {
       if (money() < 24) record(hero.city, "礼聘" + hero.name + "尚需民政额度 " + (24 - money()) + " 钱");
       else {
-        cur = recruitWanderingOfficer(world, cur, hero.id);
-        record(hero.city, "丞相礼聘" + hero.name + "入仕 · 24 钱");
+        try {
+          cur = recruitWanderingOfficer(world, cur, hero.id);
+          record(hero.city, "丞相礼聘" + hero.name + "入仕 · 24 钱");
+        } catch (err) { record(hero.city, err.message); }
       }
     }
     const captive = cur.officers[cur.captives?.[0]?.officer];

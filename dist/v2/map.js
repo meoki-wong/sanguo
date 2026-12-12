@@ -1,3 +1,4 @@
+import { landscape } from "./landscape.js";
 // 经略三国 2.0 — 九州高性能离屏缓存沙盘与 GPU 流畅演播引擎
 
 import {
@@ -30,7 +31,7 @@ function markerPosition(px, py, hw, hh, rect, boxes) {
 }
 
 const SEASON_BG = {
-  spring: ["#b8c4ae", "#9dbbb0", "#82a3a1", "#e6d6b1"],
+  spring: ["#92ab96", "#709b94", "#487477", "#e6d6b1"],
   summer: ["#b5bf9f", "#8eb3ad", "#67969e", "#dad1a6"],
   autumn: ["#cebe99", "#b2ba9a", "#859f9b", "#e6cfa0"],
   winter: ["#cfd5ce", "#abbec4", "#8aa2b1", "#dedcce"],
@@ -93,6 +94,7 @@ export function createMapV2(world, stage, callbacks = {}) {
   const baseCtx = baseCanvas.getContext("2d");
   let baseSig = "";
 
+  const paintTraffic = landscape(cityPositions,roadEdges,()=>scheduleDraw());
   const relief = new Image();
   relief.addEventListener("load", () => {
     baseSig = "";
@@ -154,7 +156,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     btn.className = "v2-city-pin";
     btn.dataset.city = c.key;
     btn.setAttribute("aria-label", c.name);
-    btn.innerHTML = `<span class="v2-city-badge"><i class="v2-city-dot"></i><em class="v2-city-crown" hidden title="汉帝驻跸">👑</em><em class="v2-city-hero" hidden title="在野名士">📜</em><em class="v2-city-spy" hidden title="潜伏暗桩">🕵️</em><em class="v2-city-siege" hidden>围</em></span><span class="v2-city-label"><b>${c.name}</b><small class="v2-city-meta"></small></span><span class="v2-city-wall" hidden><i></i></span>`;
+    btn.innerHTML = `<span class="v2-city-badge"><i class="v2-city-dot"></i><em class="v2-city-crown" hidden title="汉帝驻跸">帝</em><em class="v2-city-hero" hidden title="在野名士">贤</em><em class="v2-city-spy" hidden title="潜伏暗桩">谍</em><em class="v2-city-siege" hidden>围</em></span><span class="v2-city-label"><b>${c.name}</b><small class="v2-city-meta"></small></span><span class="v2-city-wall" hidden><i></i></span>`;
 
     btn.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0 || !state) return;
@@ -379,7 +381,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     baseCtx.fill(landPath, "evenodd");
     baseCtx.strokeStyle = "rgba(110, 128, 112, 0.28)";
     baseCtx.lineWidth = 0.65;
-    baseCtx.stroke(gridPath);
+    if (overlayMode === "corps") baseCtx.stroke(gridPath);
 
     // 44 dynamic territories painted live by current ownership / corps / prosperity overlay
     const zones = sceneZones.get(s.year) || {};
@@ -438,7 +440,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     if (relief.naturalWidth) {
       baseCtx.save();
       baseCtx.clip(landPath, "evenodd");
-      baseCtx.globalAlpha = 0.76;
+      baseCtx.globalAlpha = 0.9;
       baseCtx.drawImage(relief, 0, 0, width, height);
       baseCtx.restore();
     }
@@ -462,7 +464,9 @@ export function createMapV2(world, stage, callbacks = {}) {
       baseCtx.save();
       baseCtx.beginPath();
       baseCtx.moveTo(pa[0], pa[1]);
-      baseCtx.lineTo(pb[0], pb[1]);
+      const bend = (ter === "river" ? .09 : .05) * (a < b ? 1 : -1);
+      baseCtx.quadraticCurveTo((pa[0]+pb[0])/2+(pb[1]-pa[1])*bend, (pa[1]+pb[1])/2+(pa[0]-pb[0])*bend, ...pb);
+      if (overlayMode === "standard") baseCtx.globalAlpha = .72;
       if (ter === "river") {
         baseCtx.setLineDash([3.2, 2.5]);
         baseCtx.strokeStyle = s.weather?.key === "flood" ? "rgba(62, 145, 198, 0.85)" : "rgba(62, 126, 152, 0.62)";
@@ -582,7 +586,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       const py = fit.top + vy * fit.scale;
       const compact = camera.zoom < (rect.width < 700 ? 1.85 : 1.32) && army.id !== selectedArmyId;
       pin.btn.dataset.compact = String(compact);
-      pin.icon.textContent = compact ? surname : (elite ? elite.icon : spec.icon);
+      pin.icon.textContent = compact ? surname : spec.name[0];
       const hidden = px < 0 || px > rect.width || py < 0 || py > rect.height;
       if (pin.lastHidden !== hidden) {
         pin.btn.hidden = hidden;
@@ -733,7 +737,9 @@ export function createMapV2(world, stage, callbacks = {}) {
         pin.btn.style.transform = tf;
         pin.lastTransform = tf;
       }
-      pin.dot.style.background = factionColor(city.owner);
+      pin.btn.dataset.rank = state.emperorCity === c.key || city.level >= 3 || city.troops >= 3000 ? "seat"
+        : city.level >= 2 || city.troops >= 1900 ? "town" : "village";
+      pin.dot.style.backgroundColor = factionColor(city.owner);
       pin.btn.dataset.own = String(city.owner === state.player);
       pin.btn.dataset.active = String(selectedCity === c.key);
 
@@ -765,7 +771,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       const trapIcon = city.trap && DEFENSE_TRAPS[city.trap.id] ? DEFENSE_TRAPS[city.trap.id].icon : "";
       const kText = city.troops >= 1000 ? `${(city.troops / 1000).toFixed(1)}k` : String(city.troops);
       if (overlayMode === "troops" || selectedCity === c.key || besieged || camera.zoom >= 1.38) {
-        pin.meta.textContent = `${trapIcon}${tSpec.icon}${kText}`;
+        pin.meta.textContent = (trapIcon ? "伏 " : "") + kText;
       } else {
         pin.meta.textContent = trapIcon || "";
       }
@@ -956,6 +962,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
     }
 
+    paintTraffic(ctx,state,z,fit.scale,overlayMode,interpolatedArmyPos);
     // Dynamic army supply & movement arrows
     for (const army of state.armies || []) {
       if (army.troops <= 0) continue;
@@ -1008,7 +1015,12 @@ export function createMapV2(world, stage, callbacks = {}) {
     // Combat floating particles & battle popups
     const now = performance.now();
     fxList = fxList.filter((fx) => now - fx.start < fx.duration);
-    for (const fx of fxList) {
+    // Fast-forward can resolve several clashes at one spot. Keep the latest
+    // notices legible at a constant screen size, independent of map zoom.
+    const notices = [];
+    const unit = 1 / (fit.scale * z);
+    for (let i = fxList.length - 1; i >= 0; i--) {
+      const fx = fxList[i];
       if (!fx.pos) continue;
       const p = clamp((now - fx.start) / fx.duration, 0, 1);
       const [fxX, fxY] = fx.pos;
@@ -1020,13 +1032,25 @@ export function createMapV2(world, stage, callbacks = {}) {
       ctx.globalAlpha = (1 - p) * 0.85;
       ctx.lineWidth = 2.4 / z;
       ctx.stroke();
-      if (fx.text) {
-        ctx.font = `700 ${Math.max(7.5, 9.5 / z)}px sans-serif`;
+      if (fx.text && p < .96) {
+        const label = fx.text.replace(/^[^\p{L}\d]+/u, "").replace(/[!！]$/, "");
+        ctx.font = `700 ${12 * unit}px sans-serif`;
         ctx.textAlign = "center";
-        ctx.fillStyle = "#16120d";
-        ctx.fillText(fx.text, fxX + 0.6 / z, fxY - (10 + p * 18) / z + 0.6 / z);
-        ctx.fillStyle = fx.color;
-        ctx.fillText(fx.text, fxX, fxY - (10 + p * 18) / z);
+        ctx.textBaseline = "middle";
+        const half = Math.min(90 * unit, ctx.measureText(label).width / 2 + 6 * unit);
+        const x = fxX;
+        const y = fxY - (25 + 14 * p) * unit;
+        const repeated = notices.some(n => n.label === label && Math.abs(n.x-x) < 14*unit && Math.abs(n.origin-fxY) < 14*unit);
+        const top = [0, 22, 44].map(d => y - d * unit).find(v =>
+          !notices.some(n => Math.abs(n.x-x) < n.half+half && Math.abs(n.y-v) < 21*unit));
+        if (!repeated && top !== undefined) {
+          notices.push({ label, x, y: top, origin: fxY, half });
+          ctx.globalAlpha = Math.min(.96, (1-p)*2);
+          ctx.fillStyle = "rgba(24, 22, 18, .92)";
+          ctx.fillRect(x-half, top - 9*unit, half*2, 18*unit);
+          ctx.fillStyle = fx.color;
+          ctx.fillText(label, x, top, half*2 - 10*unit);
+        }
       }
       ctx.restore();
     }
@@ -1148,7 +1172,7 @@ export function createMapV2(world, stage, callbacks = {}) {
   }
 
   function hasAmbientWork() {
-    if (!state || state.weatherFxEnabled === false) return false;
+    if (!state || state.weatherFxEnabled === false || document.getElementById("entrance")?.open) return false;
     if (typeof document !== "undefined" && document.hidden) return false;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
     return true;
@@ -1208,14 +1232,19 @@ export function createMapV2(world, stage, callbacks = {}) {
   }, { passive: false });
 
   stage.addEventListener("pointerdown", (ev) => {
-    if (ev.target.closest(".v2-city-pin, .v2-army-pin, .v2-fort-pin, button")) return;
+    const onControl = ev.target.closest("button");
+    if (onControl && ev.pointerType !== "touch") return;
     pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
     if (pointers.size === 1) {
       cancelCameraAnim();
-      panState = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, cx: camera.x, cy: camera.y, moved: false };
+      panState = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, cx: camera.x, cy: camera.y, moved: false, onControl };
     } else if (pointers.size === 2) {
       const [p1, p2] = [...pointers.values()];
+      dragOrder=null;
+      const {rect,fit}=getLayout();
+      const midpoint = clientToView((p1[0]+p2[0])/2,(p1[1]+p2[1])/2,rect,fit);
       panState = {
+        anchor:viewToWorld(midpoint),
         pinch: true,
         dist: Math.hypot(p1[0] - p2[0], p1[1] - p2[1]),
         zoom: camera.zoom,
@@ -1268,10 +1297,13 @@ export function createMapV2(world, stage, callbacks = {}) {
         const dist = Math.hypot(p1[0] - p2[0], p1[1] - p2[1]);
         if (panState.dist > 5) {
           camera.zoom = clamp(panState.zoom * (dist / panState.dist), 1, 4.5);
+          const mid=clientToView((p1[0]+p2[0])/2,(p1[1]+p2[1])/2,layout.rect,fit);
+          camera.x=panState.anchor[0]-(mid[0]-center[0])/camera.zoom;
+          camera.y=panState.anchor[1]-(mid[1]-center[1])/camera.zoom;
           restrictCamera();
           scheduleDraw(true);
         }
-      } else if (panState && !panState.pinch && ev.pointerId === panState.id) {
+      } else if (panState && !panState.onControl && !panState.pinch && ev.pointerId === panState.id) {
         const dx = ev.clientX - panState.x;
         const dy = ev.clientY - panState.y;
         if (Math.hypot(dx, dy) > 4) panState.moved = true;
@@ -1290,15 +1322,22 @@ export function createMapV2(world, stage, callbacks = {}) {
       dragOrder = null;
       if (fin.active) {
         suppressClickUntil = performance.now() + 260;
-        if (fin.snapKey && fin.preview?.ok) {
+        if (ev.type !== "pointercancel" && fin.snapKey && fin.preview?.ok) {
           onDragDispatch?.(fin.fromKey, fin.snapKey);
         }
         scheduleDraw(false);
       }
     }
+    if (panState?.pinch) suppressClickUntil=performance.now()+160;
     pointers.delete(ev.pointerId);
     if (pointers.size === 0) panState = null;
   };
+  stage.addEventListener("click",event=>{
+    if (performance.now()<suppressClickUntil && event.detail>0 && event.target.closest(".v2-city-pin,.v2-fort-pin,.v2-army-pin")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },true);
   window.addEventListener("pointerup", endPointer);
   window.addEventListener("pointercancel", endPointer);
   window.addEventListener("resize", () => {

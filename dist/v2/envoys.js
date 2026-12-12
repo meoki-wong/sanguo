@@ -1,3 +1,5 @@
+import { settleVolunteers } from "./households.js";
+import { remember, trust } from "./strategy.js";
 // 经略三国 7.0 — AI 诸侯动态主动遣使外交系统（求和 / 结盟求援 / 霸主勒索 / 联合夹击 / 通商修好）
 
 import {
@@ -36,6 +38,7 @@ function setTreaty(state, fkA, fkB, kind, durationDekads) {
     (t) => !(t.sides.includes(fkA) && t.sides.includes(fkB)),
   );
   if (kind) {
+    remember(state, fkB, fkA, kind==="alliance"?15:6, "接纳使节");
     state.treaties.push({ kind, sides: [fkA, fkB].sort(), expires: state.turn + durationDekads });
   }
 }
@@ -79,8 +82,8 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
       || a.stats.count - b.stats.count)[0];
 
   if (weakFoe && (roll % 3 === 0 || weakFoe.stats.count <= 2)) {
-    const tributeGold = clamp(32 + weakFoe.stats.count * 8, 35, 75);
-    const tributeGrain = clamp(30 + weakFoe.stats.count * 6, 30, 65);
+    const tributeGold = Math.min(state.factions[weakFoe.fk].treasury,clamp(32 + weakFoe.stats.count * 8, 35, 75));
+    const tributeGrain = Math.min(state.factions[weakFoe.fk].grain,clamp(30 + weakFoe.stats.count * 6, 30, 65));
     const speaker = rulerSpeakerName(state, weakFoe.fk);
     const envoy = {
       id: `envoy-peace-${state.turn}`,
@@ -144,7 +147,7 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
         {
           id: "defy_rally",
           label: "斩其檄文 · 厉兵抗敌！",
-          hint: "举国同仇敌忾：全国民心 +10，首都义勇投军 +420",
+          hint: state.council ? "民心 +10，420 名义勇加入民籍，另行征募。" : "全国民心 +10，首都义勇投军 +420",
         },
       ],
     };
@@ -160,7 +163,7 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
     .filter((r) => r.hostile)
     .sort((a, b) => b.stats.count - a.stats.count)[0];
   const partner = rivals
-    .filter((r) => r.fk !== biggestFoe?.fk && (!r.treaty || r.treaty.kind === "truce"))
+    .filter((r) => r.fk !== biggestFoe?.fk && trust(state,r.fk,player)>=-25 && (!r.treaty || r.treaty.kind === "truce"))
     .sort((a, b) => Number(b.neighbor) - Number(a.neighbor) || b.stats.count - a.stats.count)[0];
 
   if (partner && biggestFoe && partner.fk !== biggestFoe.fk) {
@@ -178,12 +181,12 @@ export function maybeTriggerAiEnvoy(world, state, events = []) {
       choices: [
         {
           id: "accept_alliance",
-          label: `歃血为盟 · 联军抗敌（与${partner.name}结盟 15 旬，获 +45 粮）`,
+          label: `歃血为盟 · 联军抗敌（与${partner.name}结盟 15 旬，获至多 45 粮）`,
           hint: "稳固侧翼防线，获盟友军粮支援并提升全军士气 +6",
         },
         {
           id: "truce_only",
-          label: "仅签互不侵犯停战约（停战 12 旬，获礼金 +30 钱）",
+          label: "仅签互不侵犯停战约（停战 12 旬，获礼金至多 30 钱）",
           hint: "保持外交灵活，不被盟约彻底捆绑",
         },
         {
@@ -257,11 +260,13 @@ export function resolveEnvoyChoice(world, state, choiceIndex = 0) {
     const rv = p.targetFk;
     const rvName = factionNameV2(world, next, rv);
     if (choice.id === "accept_peace") {
-      fac.treasury += p.tributeGold || 40;
-      fac.grain += p.tributeGrain || 35;
-      if (next.factions[rv]) {
-        next.factions[rv].treasury = Math.max(0, next.factions[rv].treasury - Math.round((p.tributeGold || 40) * 0.6));
-      }
+      const donor = next.factions[rv];
+      p.tributeGold = Math.min(donor.treasury,p.tributeGold ?? 40);
+      p.tributeGrain = Math.min(donor.grain,p.tributeGrain ?? 35);
+      fac.treasury += p.tributeGold;
+      fac.grain += p.tributeGrain;
+      donor.treasury -= p.tributeGold;
+      donor.grain -= p.tributeGrain;
       setTreaty(next, player, rv, "truce", 12);
       summary = `准「${rvName}」乞和，受贡 +${p.tributeGold}钱/+${p.tributeGrain}粮，缔结 12 旬停战约！`;
     } else if (choice.id === "demand_vassal") {
@@ -286,6 +291,7 @@ export function resolveEnvoyChoice(world, state, choiceIndex = 0) {
     const rv = p.targetFk;
     const rvName = factionNameV2(world, next, rv);
     if (choice.id === "pay_truce") {
+      if (next.council && fac.treasury < (p.demandGold || 40)) throw Error("国库无力付清索贡。");
       const pay = Math.min(fac.treasury, p.demandGold || 40);
       fac.treasury -= pay;
       if (next.factions[rv]) next.factions[rv].treasury += pay;
@@ -294,21 +300,26 @@ export function resolveEnvoyChoice(world, state, choiceIndex = 0) {
     } else {
       fac.morale = clamp((fac.morale || 75) + 10, 20, 100);
       const topCity = Object.values(next.cities).filter((c) => c.owner === player).sort((a, b) => b.troops - a.troops)[0];
-      if (topCity) topCity.troops += 420;
-      summary = `当庭撕毁「${rvName}」傲慢檄文！全国民心 +10，${topCity ? cityNameV2(world, topCity.key) : "首都"}义勇投军 +420！`;
+      if (topCity) settleVolunteers(next,topCity,420);
+      remember(next,rv,player,-12,"拒绝索贡");
+      summary = next.council ? "拒绝索贡，民心提高 10，420 名义勇入籍待募。" : `当庭撕毁「${rvName}」傲慢檄文！全国民心 +10，${topCity ? cityNameV2(world, topCity.key) : "首都"}义勇投军 +420！`;
     }
   } else if (envoy.kind === "joint_crusade") {
     const partnerFk = p.partnerFk;
     const pName = factionNameV2(world, next, partnerFk);
     if (choice.id === "accept_alliance") {
       setTreaty(next, player, partnerFk, "alliance", 15);
-      fac.grain += 45;
+      const aid = Math.min(45,next.factions[partnerFk].grain);
+      next.factions[partnerFk].grain -= aid;
+      fac.grain += aid;
       fac.morale = clamp((fac.morale || 75) + 6, 20, 100);
-      summary = `与「${pName}」歃血结盟 15 旬！获赠盟军粮草 +45 石、全军士气 +6。`;
+      summary = `与「${pName}」歃血结盟 15 旬！获赠盟军粮草 +${aid} 石、全军士气 +6。`;
     } else if (choice.id === "truce_only") {
       setTreaty(next, player, partnerFk, "truce", 12);
-      fac.treasury += 30;
-      summary = `与「${pName}」签订 12 旬互不侵犯约，受赠聘礼 +30 钱。`;
+      const gift = Math.min(30,next.factions[partnerFk].treasury);
+      next.factions[partnerFk].treasury -= gift;
+      fac.treasury += gift;
+      summary = `与「${pName}」签订 12 旬互不侵犯约，受赠聘礼 +${gift} 钱。`;
     } else {
       fac.morale = clamp((fac.morale || 75) + 4, 20, 100);
       summary = `婉拒「${pName}」合纵之议，独持乾纲，全军士气 +4。`;
