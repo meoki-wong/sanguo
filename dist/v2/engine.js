@@ -1842,6 +1842,22 @@ function planAiDekad(world, state, events) {
   }
 }
 
+function trainFrontier(world, state, events) {
+  const city = Object.values(state.cities).filter(c => c.owner === state.player && !state.sieges[c.key]
+    && c.troops >= 200 && c.training < 80 && state.turn - (c.lastDrillTurn ?? -3) >= 3
+    && cityByKey(world, c.key).links.some(k => isHostileV2(state, c.owner, state.cities[k].owner)))
+    .sort((a, b) => a.training - b.training || b.troops - a.troops)[0];
+  if (!city) return state;
+  const stock = state.factions[state.player];
+  const ready = stock.treasury >= 18 && stock.grain >= 12;
+  const next = ready ? drillCityTroops(world, state, city.key, { silent: true }) : state;
+  const result = ready ? "训练 " + city.training + " → " + next.cities[city.key].training + " · 18 钱 12 粮"
+    : "本月余款不足 18 钱或 12 粮，暂缓操练";
+  events.push({ turn: state.turn, kind: "cabinet-work", faction: state.player, city: city.key,
+    text: cityNameV2(world, city.key) + "边军 · " + result });
+  return next;
+}
+
 export function checkOutcome(state) {
   let playerCities = 0;
   let vassalCities = 0;
@@ -2240,6 +2256,9 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
     next = fundCouncilWork(next, "court", (draft) => runAutoGovernanceMonthly(world, draft, events,
       { dispatchEmergencyReinforce, resolveCaptive, funded }), { civil: true });
     next = fundCouncilWork(next, "governors", (draft) => runRegionalGovernorsMonthly(world, draft, events, { funded }), { civil: true });
+    if (funded && next.autoGovernance?.autoDrill) {
+      next = fundCouncilWork(next, "drill", draft => trainFrontier(world, draft, events), { coins: 18, grain: 12 });
+    }
     processVassalsMonthly(world, next, events);
     if (Object.keys(next.supplyLinks ?? {}).length) {
       next = fundCouncilWork(next, "logistics", (draft) => processSupplyLinksMonthly(world, draft, events), { dispatch: true });

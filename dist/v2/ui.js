@@ -4,7 +4,7 @@ import {
   AWAKENED_TITLES, CITY_POLICIES, CITY_SPECIALTIES, DEFENSE_TRAPS, DIFFICULTY_MODES,
   FORMATIONS_V2, FORT_CATALOG, NATIONAL_DECREES_V2, SIEGE_DEFENSE_MODES, SIEGE_STANCES,
   STRATAGEM_CATALOG, TERRAIN_LABELS, TROOP_TYPES, edgeDisplayName, edgeKey, factionColor,
-  expeditionGarrison, formatCalendar, isVassalRelation, roadTerrain,
+  clamp, expeditionGarrison, formatCalendar, isVassalRelation, roadTerrain,
 } from "./constants.js";
 import {
   AUTO_PAUSE_MODES, CITY_BUILDINGS_V4, COMBAT_WIDTH_V8, CORPS_MISSIONS, COURT_OFFICES_V4, ELITE_UNITS_V7,
@@ -38,26 +38,34 @@ import {
   tacticalStanceBonus, trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "./engine.js";
 import { importCouncilSave, quarterlyBackupSlot } from "./save-migration.js";
+import { renderCommand } from "./command.js";
 import { assessExpedition } from "./expedition.js";
 import { renderBattleScene } from "../battle-scene.js";
 
 const SAVE_SLOTS_KEY = "jinglue-sanguo:v6:slots";
-const ONBOARD_KEY = "jinglue-sanguo:v6:onboarded";
+
 
 function readSaveSlots() {
   try {
     const raw = localStorage.getItem(SAVE_SLOTS_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const slots = raw ? JSON.parse(raw) : null;
+    return slots && typeof slots === "object" && !Array.isArray(slots) ? slots : {};
   } catch {
     return {};
   }
 }
 
 function writeSaveSlots(slots) {
+  const status = document.getElementById("slot-status");
   try {
+    const previous = JSON.parse(localStorage.getItem(SAVE_SLOTS_KEY) || "{}");
+    if (!previous || typeof previous !== "object" || Array.isArray(previous)) throw new Error();
     localStorage.setItem(SAVE_SLOTS_KEY, JSON.stringify(slots));
+    status.textContent = "存档位已更新。";
+    return true;
   } catch {
-    // Ignore storage limits
+    status.textContent = "存档写入失败，请先导出当前战局。";
+    return false;
   }
 }
 
@@ -133,19 +141,22 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
   let transferDraft = { officer: null, to: null };
   let smartRatio = 0.75;
   let advancedDispatchOpen = false;
-  let onboardStep = 0;
+  let commandMode = true;
+  let cityPane = "";
   let activeTacticalCtrl = null;
   let directOrderCorpsId = null;
   let corpsDraft = {
     name: "",
     commanderKey: "",
-    mission: "conquer_city",
+    mission: "defend",
+    allowRecruit: false,
     targetCity: "",
     targetFaction: "",
     supplyToCity: "",
     cityKeys: [],
   };
 
+  let menuPane = "campaign";
   let menuScenarioYear = null;
   let menuFaction = null;
   let menuDifficulty = null;
@@ -195,33 +206,15 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     if (!el) return;
     const list = state.missions || [];
     const claimable = list.find((m) => m.completed && !m.claimed);
-    const active = claimable || list.find((m) => !m.claimed);
-    if (!active) {
-      el.hidden = true;
-      return;
-    }
-    const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
-    const shortTitle = (active.title || "").split(" · ")[0];
-    el.hidden = false;
-    el.classList.toggle("ready", Boolean(claimable));
-    el.innerHTML = claimable
-      ? `<span>🎯 <strong>${esc(isCompact ? shortTitle : claimable.title)}</strong> 达成！</span>
-         <button type="button" class="v2-btn primary" id="strip-claim-mission" style="padding:0.14rem 0.48rem;font-size:0.7rem">🎁 领赏</button>`
-      : `<button type="button" id="strip-open-missions" style="border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">
-           🎯 ${isCompact ? esc(shortTitle) : `阶段${active.stage}：${esc(active.title)}`} <strong style="color:var(--gold)">(${esc(active.progressText || "")})</strong>
-         </button>`;
+    el.hidden = !claimable;
+    if (!claimable) return;
+    el.classList.add("ready");
+    const title = claimable.title.split(" · ")[0];
+    el.innerHTML = '<strong>' + esc(title) + '</strong><button type="button" class="v2-btn primary" id="strip-claim-mission">领赏</button>';
     $("strip-claim-mission")?.addEventListener("click", () => {
       applyCommand((s) => claimMissionReward(world, s, claimable.id));
     });
-    $("strip-open-missions")?.addEventListener("click", () => openCabinetDialog());
-  }
 
-  function renderOnboarding() {
-    const el = $("v2-onboarding");
-    if (!el) return;
-    // Never auto-popup onboarding card on startup — keep viewport clean and uncluttered
-    el.hidden = true;
-    el.innerHTML = "";
   }
 
   function renderPendingDock(state) {
@@ -326,13 +319,13 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
     const isMedium = typeof window !== "undefined" && window.innerWidth <= 1320;
     $("v2-date").textContent = isCompact
-      ? `${cal.year}年${cal.month}月${cal.dekadName} · ${rp.prestigeRank?.title || rp.current.title}`.trim()
+      ? fName + " · " + cal.short
       : isMedium
         ? `${cal.label}（${fName}·${rp.prestigeRank?.title || rp.current.title}${crownTxt}${phaseTag}）`
         : `${era.title} · ${cal.label}（${fName} · ${rp.prestigeRank?.title || rp.current.title}${crownTxt}${phaseTag}）`;
     const wPill = $("v2-weather");
     if (wPill && state.weather) {
-      wPill.textContent = `${state.weather.icon} ${state.weather.name}`;
+      wPill.textContent = state.weather.name;
       wPill.title = state.weather.summary;
     }
 
@@ -367,15 +360,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const mobCabBadge = $("mob-cabinet-badge");
     const cabCount = buildCabinetBriefings(world, state).length;
     if (cabBtn?.firstChild?.nodeType === 3) {
-      cabBtn.firstChild.nodeValue = isCompact ? "军机" : "🏛️ 军机处";
+      cabBtn.firstChild.nodeValue = "建言";
     }
     if (cabBadge) {
       cabBadge.textContent = String(cabCount);
       cabBadge.hidden = cabCount === 0;
     }
     if (mobCabBadge) {
-      mobCabBadge.textContent = String(cabCount);
-      mobCabBadge.hidden = cabCount === 0;
+      const urgent = state.council.receipts.filter(n => n.urgent && !n.seen).length;
+      mobCabBadge.textContent = String(urgent);
+      mobCabBadge.hidden = !urgent;
     }
 
     const courtBtn = $("open-court");
@@ -698,7 +692,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     }
 
     let html = `
-      <div class="v2-card ${isBesieged ? "siege-alert" : ""}">
+      <div data-city-section="详情" class="v2-card ${isBesieged ? "siege-alert" : ""}">
         <div class="v2-card-head" style="align-items:center">
           <div style="display:flex;align-items:center;gap:0.45rem">
             ${renderFactionCrestHtml(city.owner, ownerName, "sm")}
@@ -759,7 +753,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         .map((id) => state.armies.find((a) => a.id === id))
         .filter((a) => a && a.troops > 0);
       html += `
-        <div class="v2-card siege-alert">
+        <div data-city-section="围城" class="v2-card siege-alert">
           <div class="v2-card-head"><h3>🔥 跨旬围城对峙阵地</h3></div>
           ${besiegers.map((a) => {
             const o = state.officers[a.officer];
@@ -793,7 +787,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     ) && (state.cities[w.city]?.owner === state.player || (cityByKey(world, w.city)?.links || []).some((nb) => state.cities[nb]?.owner === state.player)));
     if (recruitHeroesHere.length) {
       html += `
-        <div class="v2-card">
+        <div data-city-section="人事" class="v2-card">
           <div class="v2-card-head"><h3>📜 在野名士现踪 · 礼贤登庸</h3></div>
           ${recruitHeroesHere.map((w) => `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.45rem">
@@ -833,9 +827,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const conDef = con ? CITY_BUILDINGS_V4[con.trackId] : null;
 
       html += `
-        <div class="v2-card">
+        <div data-city-section="治理" class="v2-card">
           <div class="v2-card-head">
-            <h3>🏗️ 郡国农商基建 · 征兵 · 治安</h3>
+            <h3>建设与兵役</h3>
             <span class="v2-badge">${esc(tier.title)} (${tier.totalDev}/20)</span>
           </div>
           <div class="v2-stat-box">
@@ -923,10 +917,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const isFriendlyTarget = targetCityObj && (targetCityObj.owner === state.player || activeTreaty(state, state.player, targetCityObj.owner)?.kind === "alliance");
 
       html += `
-        <div class="v2-card">
+        <div data-city-section="出征" class="v2-card">
           <div class="v2-card-head">
-            <h3>⚡ 极简一键出征 / 驰援</h3>
-            <span class="v2-muted" style="font-size:0.72rem">拖拽或右键地图目标城快选</span>
+            <h3>调兵遣将</h3>
+            <span class="v2-muted" style="font-size:0.72rem">可从本城拖到目标</span>
           </div>
           <div class="v2-field">
             <label>出兵目标城池</label>
@@ -1015,7 +1009,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           </details>
         </div>
 
-        <div class="v2-card">
+        <div data-city-section="城防" class="v2-card">
           <div class="v2-card-head"><h3>🛡️ 整编 · 设伏 · 临机驰援</h3></div>
           <div class="v2-field">
             <label>驻军常备兵种整编${citySpec?.costMult ? "（本城特产享折扣）" : ""}</label>
@@ -1036,7 +1030,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           ${!isBesieged ? `<button type="button" class="v2-btn secondary" id="btn-emergency-relief">🎺 从邻近腹地调拨援军到此</button>` : ""}
         </div>
 
-        <div class="v2-card">
+        <div data-city-section="城防" class="v2-card">
           <div class="v2-card-head"><h3>🚧 邻接官道与关隘工事</h3></div>
           <p class="v2-muted">点击任意官道即可修筑「关隘寨堡」「连弩箭楼」「前哨粮寨」或「江防水寨」。</p>
           <div class="v2-chip-grid">
@@ -1053,8 +1047,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const otherPlayerCities = Object.values(state.cities).filter((c) => c.owner === state.player && c.key !== cityKey);
       const curSupplyTarget = state.supplyLinks?.[cityKey] || "";
       html += `
-        <div class="v2-card">
-          <div class="v2-card-head"><h3>🚚 腹地后勤自动输血</h3></div>
+        <div data-city-section="城防" class="v2-card">
+          <div class="v2-card-head"><h3>粮道调运</h3></div>
           <p class="v2-muted">设定后，每逢月初且本城驻军充沛（&ge;1650）时将自动派出辎重偏将护送兵员驰援目标前线。</p>
           ${otherPlayerCities.length ? `
             <div style="display:flex;gap:0.4rem">
@@ -1070,8 +1064,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const idleLocal = idlePool.filter((o) => o.city === cityKey);
       const availableCorps = state.corps || [];
       html += `
-        <div class="v2-card">
-          <div class="v2-card-head"><h3>📜 城池官署任免 · 调防 · 输送军团</h3></div>
+        <div data-city-section="人事" class="v2-card">
+          <div class="v2-card-head"><h3>官职与调防</h3></div>
           <div class="v2-field">
             <label>太守（加成月度钱粮/征兵）</label>
             <select class="v2-select" id="city-set-gov">
@@ -1117,7 +1111,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const unlockedElites = availableEliteUnits(state, state.player);
       const curElite = city.eliteUnit ? ELITE_UNITS_V7[city.eliteUnit] : null;
       html += `
-        <div class="v2-card">
+        <div data-city-section="出征" class="v2-card">
           <div class="v2-card-head">
             <h3>🐎 史实王牌特种兵编练</h3>
             <span class="v2-badge">${curElite ? `${curElite.icon} ${esc(curElite.name)}` : `已解锁 ${unlockedElites.length}/6`}</span>
@@ -1141,7 +1135,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         .sort((a, b) => Number(cMeta.links.includes(b.key)) - Number(cMeta.links.includes(a.key)) || b.troops - a.troops);
 
       html += `
-        <div class="v2-card">
+        <div data-city-section="研判" class="v2-card">
           <div class="v2-card-head"><h3>🧭 敌情研判与进剿捷径</h3></div>
           <p class="v2-muted">守备兵种为「${spec.icon} ${esc(spec.name)}」，建议遣「${spec.counteredBy ? TROOP_TYPES[spec.counteredBy].name : "攻城械"}」或攻城器械压制；若城防深厚可先长围绝其余粮（${city.foodReserve}%）。</p>
           ${playerLaunchPoints.length ? `
@@ -1175,7 +1169,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         }) : null;
         if (playerLaunchPoints.length >= 2) {
           html += `
-            <div class="v2-card">
+            <div data-city-section="合围" class="v2-card">
               <div class="v2-card-head"><h3>🎺 多城一键协同合围</h3></div>
               <div class="v2-chip-grid">
                 ${playerLaunchPoints.slice(0, 5).map((pc) => {
@@ -1206,7 +1200,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         const maxSpies = maxSpySlots(state, state.player);
         const curSpies = (state.spies || []).length;
         html += `
-          <div class="v2-card">
+          <div data-city-section="谍报" class="v2-card">
             <div class="v2-card-head">
               <h3>🕵️ 潜伏暗桩谍网（${curSpies}/${maxSpies} 席）</h3>
               ${spyHere ? `<span class="v2-badge" style="color:#a9f0c2;border-color:rgba(120,220,160,0.45)">渗透 ${spyHere.infiltration}%</span>` : ""}
@@ -1229,7 +1223,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
               <button type="button" class="v2-btn secondary" id="btn-city-plant-spy" ${curSpies >= maxSpies ? "disabled" : ""}>🕵️ 派遣潜伏暗桩（22钱）</button>
             `}
           </div>
-          <div class="v2-card">
+          <div data-city-section="谍报" class="v2-card">
             <div class="v2-card-head"><h3>🌊 奇计破城与细作离间</h3></div>
             ${nearRiver ? `<button type="button" class="v2-btn secondary" id="btn-city-flood" ${cdFlood ? "disabled" : ""}>🌊 决水淹城（${cdFlood ? `冷${cdFlood}旬` : "20钱"}）</button>` : `<p class="v2-muted">此城不临大江渡口，不可用决水计；可派细作离间守臣策反。</p>`}
             ${stationedEnemies.length ? stationedEnemies.map((eo) => {
@@ -1249,6 +1243,25 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
     preserveScroll(inspectorBody, () => {
       inspectorBody.innerHTML = html;
+      const tabs = $("city-sections");
+      const panels = [...inspectorBody.querySelectorAll("[data-city-section]")];
+      const names = (isOwn ? ["围城", "治理", "出征", "城防", "人事", "详情"] : ["围城", "研判", "合围", "谍报", "人事", "详情"])
+        .filter(name => panels.some(panel => panel.dataset.citySection === name));
+      const switchTo = (name) => {
+        cityPane = name;
+        for (const el of panels) el.hidden = el.dataset.citySection !== name;
+        for (const el of tabs.children) el.setAttribute("aria-pressed", String(el.textContent === name));
+        inspectorBody.scrollTop = 0;
+      };
+      tabs.replaceChildren(...names.map(name => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = name;
+        button.onclick = () => switchTo(name);
+        return button;
+      }));
+      tabs.hidden = false;
+      switchTo(names.includes(cityPane) ? cityPane : names[0]);
     });
 
     inspectorBody.querySelectorAll("[data-recruit-hero]").forEach((btn) => {
@@ -1493,7 +1506,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const from = $("enemy-launch-from")?.value;
       if (from) {
         selectedArmyId = null;
+        cityPane = "出征";
         selectedCity = from;
+        inspectorBody.scrollTop = 0;
         dispatchDraft.from = from;
         dispatchDraft.to = cityKey;
         const fcCity = state.cities[from];
@@ -1506,14 +1521,54 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     $("btn-open-diplo")?.addEventListener("click", () => openCourtDialog("diplomacy"));
   }
 
+  function showCommand(resetDraft = false) {
+    if (resetDraft === true) {
+      corpsDraft = { name: "", commanderKey: "", mission: "defend", allowRecruit: false, cityKeys: [] };
+      overlayMode = "standard";
+      for (const tool of document.querySelectorAll(".v2-tool-btn[aria-pressed]")) tool.setAttribute("aria-pressed", "false");
+    }
+    commandMode = true;
+    selectedArmyId = selectedEdge = null;
+    selectedCity = Object.values(getState().cities).find(c => c.owner === getState().player)?.key ?? null;
+    inspectorBody.scrollTop = 0;
+    setInspectorCollapsed(true);
+    renderAll();
+  }
+
+  $("command-back").onclick = showCommand;
+  $("command-focus").onclick = () => {
+    const army = getState().armies.find(a => a.id === selectedArmyId);
+    mapApi.focusCity(army?.targetCity || selectedEdge?.aKey || selectedCity);
+    if (window.innerWidth <= 900) setInspectorCollapsed(true);
+  };
+
   function renderInspector(state) {
+    inspector.dataset.mode = commandMode ? "command" : "object";
+    $("command-bar").hidden = commandMode;
+    $("city-sections").hidden = true;
+    if (commandMode) {
+      const incoming = computeThreats(world, state).find(t => ["siege", "marching"].includes(t.kind));
+      handleSummary.textContent = renderCommand(inspectorBody, world, state, {
+        incoming, menu: openMenuDialog, cities: () => openCourtDialog("cities"), diplomacy: () => openCourtDialog("diplomacy"),
+        open: action => {
+          if (action === "threat") selectCity(incoming.to, { expandMobile: true, focusMap: true });
+          else if (action === "delegate") openCourtDialog("delegation");
+          else if (action === "log") openCourtDialog("chronicle");
+          else openNational(action);
+        },
+      });
+      return;
+    }
+    const subject = $("command-subject");
     if (selectedEdge) {
+      subject.textContent = cityNameV2(world, selectedEdge.aKey) + " — " + cityNameV2(world, selectedEdge.bKey);
       renderEdgeInspector(state, selectedEdge);
       return;
     }
     if (selectedArmyId) {
       const army = (state.armies || []).find((a) => a.id === selectedArmyId && a.troops > 0);
       if (army) {
+        subject.textContent = (state.officers[army.officer]?.name || "军团") + " · " + army.troops.toLocaleString() + " 人";
         renderArmyInspector(state, army);
         return;
       }
@@ -1522,6 +1577,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     if (!selectedCity || !state.cities[selectedCity]) {
       selectedCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;
     }
+    const city = state.cities[selectedCity];
+    subject.textContent = cityNameV2(world, selectedCity) + " · " + factionNameV2(world, state, city.owner) + " · " + city.troops.toLocaleString() + " 兵";
     renderCityInspector(state, selectedCity);
     if (state.council?.transitions[selectedCity]) {
       const city = selectedCity;
@@ -1621,6 +1678,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <span class="v2-muted" style="font-size:0.74rem">月末自动理政：</span>
             <button type="button" class="v2-auto-toggle" data-auto-gov="autoEconomy" aria-pressed="${Boolean(autoGov.autoEconomy)}">🌾 自理农商基建</button>
             <button type="button" class="v2-auto-toggle" data-auto-gov="autoPersonnel" aria-pressed="${Boolean(autoGov.autoPersonnel)}">📜 自理礼贤招降</button>
+            ${state.council.policy ? `<button type="button" class="v2-auto-toggle" data-auto-gov="autoDrill" aria-pressed="${Boolean(autoGov.autoDrill)}">边军操练</button>` : ""}
             <button type="button" class="v2-auto-toggle" data-auto-gov="autoDefense" aria-pressed="${Boolean(autoGov.autoDefense)}">⚔️ 自理危城急援</button>
           </div>
           <div class="v2-auto-bar">
@@ -2062,8 +2120,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         corpsDraft.commanderKey = cmdCandidates[0]?.key || "";
       }
       corpsDraft.cityKeys = corpsDraft.cityKeys.filter((ck) => state.cities[ck]?.owner === state.player);
-      if (!corpsDraft.cityKeys.length && ownCities.length) {
-        corpsDraft.cityKeys = [unassignedCities[0]?.key || ownCities[0].key];
+      if (!corpsDraft.cityKeys.length && unassignedCities.length && !corpsDraft.edited) {
+        corpsDraft.cityKeys = [unassignedCities[0].key];
       }
       if (!corpsDraft.targetCity || !enemyCities.some((c) => c.key === corpsDraft.targetCity)) {
         corpsDraft.targetCity = enemyCities[0]?.key || "";
@@ -2118,7 +2176,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
               <select class="v2-select" data-corps-mission="${esc(co.id)}">
                 ${Object.values(CORPS_MISSIONS).map((m) => `<option value="${esc(m.id)}" ${co.mission === m.id ? "selected" : ""}>${m.icon} ${esc(m.name)}</option>`).join("")}
               </select>
-              ${corpsTargetSelect("", `data-corps-target="${esc(co.id)}"`, co.mission, co.targetCity, co.targetFaction, co.supplyToCity)}
+              <div class="corps-target">${corpsTargetSelect("", `data-corps-target="${esc(co.id)}"`, co.mission, co.targetCity, co.targetFaction, co.supplyToCity)}</div>
+              <label class="recruit-permission"><input type="checkbox" data-allow-recruit="${esc(co.id)}" ${co.allowRecruit !== false ? "checked" : ""}>允许征募</label>
               <button type="button" class="v2-btn secondary" data-save-corps="${esc(co.id)}" style="padding:0.32rem 0.6rem">保存方针</button>
             </div>
             ${co.lastStatus ? `<div class="v2-muted" style="font-size:0.74rem;color:var(--gold)">军情动向：${esc(co.lastStatus)}</div>` : ""}
@@ -2156,11 +2215,11 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const createCorpsHtml = `
         <div class="v2-card">
           <div class="v2-card-head">
-            <h3>➕ 组建新委任军团</h3>
+            <h3>组建军团</h3>
             <span class="v2-badge">${unassignedCities.length} 座直辖待编城</span>
           </div>
           <div class="v2-inline-form">
-            <input type="text" class="v2-input" id="new-corps-name" placeholder="军团名号（如：北伐军团，留空则自动命名）" value="${esc(corpsDraft.name)}">
+            <input type="text" class="v2-input" id="new-corps-name" placeholder="军团名 · 可留空" value="${esc(corpsDraft.name)}">
             <select class="v2-select" id="new-corps-cmd">
               ${cmdCandidates.length ? cmdCandidates.map((o) => `<option value="${esc(o.key)}" ${corpsDraft.commanderKey === o.key ? "selected" : ""}>都督：${esc(o.name)}（统${o.command} 武${o.might}）</option>`).join("") : `<option value="">-- 无空闲都督 --</option>`}
             </select>
@@ -2182,7 +2241,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
               }).join("")}
             </div>
           </div>
-          <button type="button" class="v2-btn primary" id="btn-create-corps" ${cmdCandidates.length && corpsDraft.cityKeys.length ? "" : "disabled"}>🚩 拜将授印 · 组建委任军团</button>
+          <label class="recruit-permission"><input type="checkbox" id="new-corps-recruit" ${corpsDraft.allowRecruit ? "checked" : ""}>允许按需征募，消耗钱粮与当地壮丁</label>
+          <button type="button" class="v2-btn primary" id="btn-create-corps" ${cmdCandidates.length && corpsDraft.cityKeys.length ? "" : "disabled"}>委任都督 · ${esc(CORPS_MISSIONS[corpsDraft.mission].name)}</button>
         </div>`;
 
       const regions = getPlayerRegions(world, state);
@@ -2190,10 +2250,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const regionsHtml = `
         <div class="v2-card">
           <div class="v2-card-head">
-            <h3>🏛️ 地方州牧委任（按州郡宏观农商 · 募兵）</h3>
+            <h3>委任州牧</h3>
             <span class="v2-badge">${regions.filter((r) => r.officerObj).length}/${regions.length} 州已设牧</span>
           </div>
-          <p class="v2-muted">受印州牧每月自动依国库余钱（留足战备底银后）推进全州基建、维持治安并视方针补兵，主公无需逐城微操。</p>
+          <p class="v2-muted">州牧按月统筹辖区建设、治安和兵役。颁布国策后与重臣共用民政额度。</p>
           <div style="display:flex;flex-direction:column;gap:0.55rem">
             ${regions.map((r) => {
               const curDir = r.governorRec?.directive || "balanced";
@@ -2226,17 +2286,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         </div>`;
 
       renderBody(`
-        <div class="v2-card">
-          <div class="v2-card-head">
-            <h3>🚩 委任军团都督府 (${corpsList.length} 军团)</h3>
-            <span class="v2-badge">宏观执简驭繁</span>
-          </div>
-          ${corpsCardsHtml}
-        </div>
+        ${corpsList.length ? corpsCardsHtml : ""}
         ${createCorpsHtml}
         ${regionsHtml}
       `);
 
+      $("new-corps-recruit").onchange = ev => { corpsDraft.allowRecruit = ev.target.checked; };
       $("new-corps-name")?.addEventListener("input", (ev) => { corpsDraft.name = ev.target.value; });
       $("new-corps-cmd")?.addEventListener("change", (ev) => { corpsDraft.commanderKey = ev.target.value; });
       $("new-corps-mission")?.addEventListener("change", (ev) => {
@@ -2250,6 +2305,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       });
       body.querySelectorAll("[data-new-corps-city]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          corpsDraft.edited = true;
           const ck = btn.dataset.newCorpsCity;
           if (corpsDraft.cityKeys.includes(ck)) corpsDraft.cityKeys = corpsDraft.cityKeys.filter((x) => x !== ck);
           else corpsDraft.cityKeys = [...corpsDraft.cityKeys, ck];
@@ -2262,6 +2318,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           commanderKey: corpsDraft.commanderKey,
           cityKeys: corpsDraft.cityKeys,
           mission: corpsDraft.mission,
+          allowRecruit: corpsDraft.allowRecruit,
           targetCity: corpsDraft.targetCity,
           targetFaction: corpsDraft.targetFaction,
           supplyToCity: corpsDraft.supplyToCity,
@@ -2269,6 +2326,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         if (ok) {
           corpsDraft.name = "";
           corpsDraft.cityKeys = [];
+          corpsDraft.edited = corpsDraft.allowRecruit = false;
+          corpsDraft.mission = "defend";
           renderCourtDialog();
         }
       });
@@ -2276,14 +2335,11 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       body.querySelectorAll("[data-corps-mission]").forEach((sel) => {
         sel.addEventListener("change", (ev) => {
           const cid = sel.dataset.corpsMission;
-          const m = ev.target.value;
-          const ok = applyCommand((s) => updateCorps(world, s, cid, {
-            mission: m,
-            targetCity: m === "conquer_city" ? (enemyCities[0]?.key || null) : null,
-            targetFaction: m === "conquer_faction" ? (hostileFactions[0]?.key || null) : null,
-            supplyToCity: m === "logistics" ? (ownCities[0]?.key || null) : null,
-          }));
-          if (ok) renderCourtDialog();
+          const form = sel.closest(".v2-inline-form");
+          const existing = corpsList.find(co => co.id === cid);
+          form.querySelector(".corps-target").innerHTML = corpsTargetSelect("", 'data-corps-target="' + esc(cid) + '"',
+            ev.target.value, existing.targetCity, existing.targetFaction, existing.supplyToCity);
+          form.querySelector("[data-save-corps]").textContent = "确认变更";
         });
       });
       body.querySelectorAll("[data-save-corps]").forEach((btn) => {
@@ -2291,7 +2347,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           const cid = btn.dataset.saveCorps;
           const m = body.querySelector(`[data-corps-mission="${cid}"]`)?.value || "defend";
           const tVal = body.querySelector(`[data-corps-target="${cid}"]`)?.value || null;
+          if (m !== "defend" && !tVal) { btn.textContent = "暂无可选目标"; return; }
           const ok = applyCommand((s) => updateCorps(world, s, cid, {
+            allowRecruit: btn.parentElement.querySelector("[data-allow-recruit]").checked,
             mission: m,
             targetCity: m === "conquer_city" ? tVal : null,
             targetFaction: m === "conquer_faction" ? tVal : null,
@@ -3059,6 +3117,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     courtTab = tab;
     const dialog = $("court-dialog");
     openDialogSafe(dialog);
+    $("court-body").scrollTop = 0;
     renderCourtDialog();
   }
 
@@ -3076,8 +3135,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
     const body = $("menu-body");
     body.innerHTML = `
-      <div class="v2-field">
-        <label>择定史实剧本（11 个剧本全数开放）</label>
+      <div class="v2-field" data-pane="campaign">
+        <label>剧本</label>
         <div class="v2-scenario-grid">
           ${world.scenarios.slice().sort((a, b) => a.year - b.year).map((sc) => `
             <button type="button" class="v2-pick-card ${sc.year === menuScenarioYear ? "selected" : ""}" data-sc-year="${sc.year}">
@@ -3087,8 +3146,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         </div>
       </div>
 
-      <div class="v2-field">
-        <label>择定主公势力</label>
+      <div class="v2-field" data-pane="campaign">
+        <label>势力</label>
         <div class="v2-scenario-grid">
           ${era.factions.map((f) => {
             const cnt = Object.values(era.ownership).filter((ow) => ow === f.key).length;
@@ -3101,11 +3160,17 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         </div>
       </div>
 
-      <div class="v2-field">
-        <label>战局难度、会战模式与全局视听</label>
+      <div class="v2-field" data-pane="campaign">
+        <label>战局难度</label>
         <div style="display:flex;flex-wrap:wrap;gap:0.4rem">
           ${Object.values(DIFFICULTY_MODES).map((d) => `
             <button type="button" class="v2-chip ${menuDifficulty === d.id ? "active" : ""}" data-sc-diff="${d.id}" title="${esc(d.summary)}">${esc(d.name)}</button>`).join("")}
+        </div>
+      </div>
+      <button type="button" class="v2-btn primary" id="menu-start-game" data-pane="campaign">开局 · ${menuScenarioYear} 年 · ${esc(era.factions.find(f=>f.key===menuFaction).name)}</button>
+      <div class="v2-field" data-pane="settings">
+        <label>当前战局</label>
+        <div class="menu-settings">
           <button type="button" class="v2-btn quiet" id="menu-toggle-tactical">${getState().tacticalMode === "auto" ? "⚔️ 会战: 自动结算" : "⚔️ 会战: 亲临督战"}</button>
           <button type="button" class="v2-btn quiet" id="menu-toggle-weatherfx">${getState().weatherFxEnabled === false ? "🌨️ 天象粒子: 关" : "🌨️ 天象粒子: 开"}</button>
           <button type="button" class="v2-btn quiet" id="menu-toggle-bgm">${sound?.isBgmEnabled?.() ? "🎵 雅乐已开" : "🎵 古风雅乐: 关"}</button>
@@ -3113,8 +3178,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         </div>
       </div>
 
-      <div style="display:flex;flex-wrap:wrap;gap:0.5rem;padding-top:0.4rem;border-top:1px solid var(--border)">
-        <button type="button" class="v2-btn primary" id="menu-start-game" style="flex:1">🚩 开启选定剧本战局</button>
+      <div class="national-row" data-pane="saves">
         <button type="button" class="v2-btn secondary" id="menu-export-save">导出存档 JSON</button>
         <button type="button" class="v2-btn quiet" id="menu-export-quarterly" hidden>导出迁移前旧档</button>
         <label class="v2-btn quiet" style="display:inline-flex;align-items:center">
@@ -3125,8 +3189,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       ${(() => {
         const slots = readSaveSlots();
         return `
-          <div class="v2-field" style="padding-top:0.45rem;border-top:1px solid var(--border)">
-            <label>💾 多档位手动存档槽（备存大战前节点，随时读档重演）</label>
+          <div class="v2-field" data-pane="saves">
+            <label>本机存档 · 换设备前请导出备份</label>
             <div class="v2-save-slot-grid">
               ${["slot1", "slot2", "slot3"].map((sid, idx) => {
                 const slot = slots[sid];
@@ -3148,6 +3212,16 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           </div>`;
       })()}`;
 
+    for (const panel of body.querySelectorAll("[data-pane]")) panel.hidden = panel.dataset.pane !== menuPane;
+    for (const tab of dialog.querySelectorAll("[data-menu]")) {
+      tab.setAttribute("aria-selected", String(tab.dataset.menu === menuPane));
+      tab.onclick = () => {
+        menuPane = tab.dataset.menu;
+        $("slot-status").textContent = "";
+        renderMenuDialog();
+        body.scrollTop = 0;
+      };
+    }
     body.querySelectorAll("[data-sc-year]").forEach((b) => {
       b.addEventListener("click", () => {
         menuScenarioYear = Number(b.dataset.scYear);
@@ -3226,12 +3300,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         closeDialogSafe(dialog);
         showTicker("已载入存档，继续经略九州！");
       } catch (err) {
-        showTicker(`⚠️ ${err.message}`);
+        $("slot-status").textContent = err.message;
       }
     });
     const oldBackup = $("menu-export-quarterly");
     if (oldBackup) {
-      oldBackup.hidden = !localStorage.getItem(quarterlyBackupSlot);
+      try { oldBackup.hidden = !localStorage.getItem(quarterlyBackupSlot); } catch { oldBackup.hidden = true; }
       oldBackup.onclick = () => {
         const raw = localStorage.getItem(quarterlyBackupSlot);
         if (!raw) return;
@@ -3255,7 +3329,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           savedAt: Date.now(),
           data: serializeStateV2(st),
         };
-        writeSaveSlots(slots);
+        if (!writeSaveSlots(slots)) return;
         showTicker(`💾 已保存当前战局至 ${sid.replace("slot", "")}号存档位！`);
         renderMenuDialog();
       });
@@ -3280,7 +3354,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           mapApi.fitAll();
           showTicker(`📂 已自 ${sid.replace("slot", "")}号存档位恢复战局！`);
         } catch (err) {
-          showTicker(`⚠️ ${err.message}`);
+          $("slot-status").textContent = err.message;
         }
       });
     });
@@ -3294,8 +3368,11 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     });
   }
 
-  function openMenuDialog() {
+  function openMenuDialog(pane) {
     const dialog = $("menu-dialog");
+    menuPane = pane === "saves" || getState().council?.legacy ? "saves" : "campaign";
+    $("slot-status").textContent = "";
+    $("menu-body").scrollTop = 0;
     menuScenarioYear = getState().year;
     menuFaction = getState().player;
     menuDifficulty = getState().difficulty;
@@ -3929,6 +4006,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
   function selectCity(cityKey, { expandMobile = false, focusMap = false } = {}) {
     selectedEdge = null;
     selectedArmyId = null;
+    commandMode = false;
+    cityPane = "";
+    inspectorBody.scrollTop = 0;
     selectedCity = cityKey;
     if (expandMobile && window.innerWidth <= 900) {
       setInspectorCollapsed(false);
@@ -3941,6 +4021,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const army = (getState().armies || []).find((a) => a.id === armyId);
     if (!army) return;
     selectedEdge = null;
+    commandMode = false;
+    inspectorBody.scrollTop = 0;
     selectedArmyId = armyId;
     if (window.innerWidth <= 900) setInspectorCollapsed(false);
     if (focusMap) mapApi.focusCity(army.targetCity, 1.85);
@@ -3949,6 +4031,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
   function selectEdge(eKey, aKey, bKey) {
     selectedArmyId = null;
+    commandMode = false;
+    inspectorBody.scrollTop = 0;
     selectedEdge = { edgeKey: eKey, aKey, bKey };
     if (window.innerWidth <= 900) setInspectorCollapsed(false);
     renderAll();
@@ -3957,6 +4041,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
   function handleDragDispatch(fromKey, toKey) {
     selectedEdge = null;
     selectedArmyId = null;
+    commandMode = false;
+    cityPane = "出征";
+    inspectorBody.scrollTop = 0;
     selectedCity = fromKey;
     dispatchDraft.from = fromKey;
     dispatchDraft.to = toKey;
@@ -3997,7 +4084,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     for (const dlgId of ["court-dialog", "cabinet-dialog", "menu-dialog", "battle-dialog", "outcome-dialog"]) {
       closeDialogSafe($(dlgId));
     }
-    setInspectorCollapsed(true);
+    showCommand();
   });
   $("mob-nav-cabinet")?.addEventListener("click", () => openNational("brief"));
   $("mob-nav-corps")?.addEventListener("click", () => openCourtDialog("delegation"));
@@ -4006,6 +4093,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
   $("court-tabs")?.querySelectorAll(".v2-tab").forEach((t) => {
     t.addEventListener("click", () => {
+      $("court-body").scrollTop = 0;
       courtTab = t.dataset.tab || "offices";
       renderCourtDialog();
     });
@@ -4028,11 +4116,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     });
   }
 
-  $("tool-fit")?.addEventListener("click", () => mapApi.fitAll());
+  $("tool-fit")?.addEventListener("click", () => { setOverlayToolbar("standard"); mapApi.fitAll(); });
   $("tool-zoom-in")?.addEventListener("click", () => mapApi.zoomBy(1.32));
   $("tool-zoom-out")?.addEventListener("click", () => mapApi.zoomBy(1 / 1.32));
   function setOverlayToolbar(nextMode) {
     overlayMode = overlayMode === nextMode ? "standard" : nextMode;
+    $("tool-cities").setAttribute("aria-pressed", String(overlayMode === "cities"));
     $("tool-corps")?.setAttribute("aria-pressed", String(overlayMode === "corps"));
     $("tool-economy")?.setAttribute("aria-pressed", String(overlayMode === "economy"));
     $("tool-supply")?.setAttribute("aria-pressed", String(overlayMode === "supply"));
@@ -4041,6 +4130,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     renderAll();
   }
 
+  $("tool-cities")?.addEventListener("click", () => setOverlayToolbar("cities"));
   $("tool-corps")?.addEventListener("click", () => setOverlayToolbar("corps"));
   $("tool-economy")?.addEventListener("click", () => setOverlayToolbar("economy"));
   $("tool-supply")?.addEventListener("click", () => setOverlayToolbar("supply"));
@@ -4048,10 +4138,11 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
   $("tool-forts")?.addEventListener("click", () => setOverlayToolbar("forts"));
 
   window.addEventListener("resize", () => renderTopbar(getState()));
-  renderOnboarding();
+
 
   return {
     renderAll,
+    showCommand,
     selectCity,
     selectArmy,
     selectEdge,

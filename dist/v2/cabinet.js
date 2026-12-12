@@ -10,6 +10,7 @@ import {
 } from "./court.js";
 import { enactDecree, evaluateDeal, proposeDeal } from "./systems.js";
 import { recruitWanderingOfficer } from "./arts.js";
+import { mandates } from "./national-council.js";
 import { setSupplyLink } from "./theater.js";
 function ministerMeta(state, officeId, fallbackTitle) {
   const bonuses = computeCourtBonuses(state, state.player);
@@ -21,7 +22,7 @@ function ministerMeta(state, officeId, fallbackTitle) {
   };
 }
 
-export function buildCabinetBriefings(world, state, { fresh = false } = {}) {
+export function buildCabinetBriefings(world, state, { fresh = false, limit = 4 } = {}) {
   if (!state || !state.cities || state.outcome !== "ongoing") return [];
   if (!fresh && Array.isArray(state.cabinetInbox)) {
     return state.cabinetInbox;
@@ -140,6 +141,7 @@ export function buildCabinetBriefings(world, state, { fresh = false } = {}) {
       if (cost > fac.treasury) continue;
 
       let score = (5 - lv) * 14;
+      if (state.council?.policy?.objective === "restore" && (trackId === "farm" || trackId === "market")) score += 26;
       if (trackId === "farm") score += (econ.netGrain < 55 || fac.grain < 180) ? 28 : 14;
       if (trackId === "market") score += (econ.netTreasury < 45 || fac.treasury < 140) ? 26 : 16;
       if (trackId === "academy") score += (c.publicOrder < 68) ? 32 : (econ.corruptionRate > 0.08 ? 20 : 6);
@@ -281,7 +283,7 @@ export function buildCabinetBriefings(world, state, { fresh = false } = {}) {
     }
   }
 
-  return items.sort((a, b) => b.priority - a.priority).slice(0, 4);
+  return items.sort((a, b) => b.priority - a.priority).slice(0, limit);
 }
 
 export function refreshCabinetInbox(world, state) {
@@ -377,7 +379,7 @@ export function approveAllRecommended(world, state, helpers = {}) {
 }
 
 export function setAutoGovernance(state, key, enabled) {
-  if (!["autoEconomy", "autoPersonnel", "autoDefense"].includes(key)) {
+  if (!Object.hasOwn(mandates, key)) {
     throw new Error("未知托管政令项。");
   }
   const next = ensureV4State(structuredClone(state));
@@ -386,6 +388,7 @@ export function setAutoGovernance(state, key, enabled) {
     autoEconomy: "大司农/大司徒自理基建",
     autoPersonnel: "丞相/御史自理贤才俘将",
     autoDefense: "大将军自理危城急援",
+    autoDrill: "边军操练",
   };
   const ev = {
     turn: next.turn,
@@ -404,69 +407,50 @@ export function runAutoGovernanceMonthly(world, state, events = [], helpers = {}
 
   let cur = state;
   const player = cur.player;
-
+  const record = (city, text) => events.push({ turn: cur.turn, kind: "cabinet-work", faction: player, city, text: "军机自动理政 · " + text });
+  const money = () => cur.factions[player].treasury;
   if (flags.autoDefense && helpers.dispatchEmergencyReinforce) {
-    const besieged = Object.values(cur.cities || {}).find((c) => (
-      c.owner === player
-      && cur.sieges?.[c.key]
-      && !(cur.armies || []).some((a) => a.faction === player && a.targetCity === c.key && a.stance === "reinforce")
-    ));
-    if (besieged) {
+    const city = Object.values(cur.cities).find((c) => c.owner === player && cur.sieges?.[c.key]
+      && !cur.armies.some((a) => a.faction === player && a.targetCity === c.key && a.stance === "reinforce"));
+    if (city) {
       try {
-        cur = helpers.dispatchEmergencyReinforce(world, cur, besieged.key);
-        events.push({ turn: cur.turn, kind: "order", faction: player, text: `🤖 军机自动调援：大将军已自近城发兵驰援「${cityNameV2(world, besieged.key)}」。` });
-      } catch {
-        // Skip if no spare force
-      }
+        cur = helpers.dispatchEmergencyReinforce(world, cur, city.key);
+        record(city.key, "大将军已调援军驰援" + cityNameV2(world, city.key));
+      } catch (error) { record(city.key, "驰援暂缓 · " + error.message); }
     }
   }
-
   if (flags.autoPersonnel) {
-    if ((cur.factions?.[player]?.treasury ?? 0) >= 48 && cur.wanderingOfficers?.length) {
-      const hero = cur.wanderingOfficers.find((w) => (
-        cur.cities[w.city]?.owner === player
-        || (cityByKey(world, w.city)?.links || []).some((nb) => cur.cities[nb]?.owner === player && !cur.sieges?.[nb])
-      ));
-      if (hero) {
-        try {
-          cur = recruitWanderingOfficer(world, cur, hero.id);
-          events.push({ turn: cur.turn, kind: "officer", faction: player, text: `🤖 军机自动招贤：丞相遣使礼聘名士「${hero.name}」入仕！` });
-        } catch {
-          // Ignore
-        }
+    const hero = cur.wanderingOfficers?.find((w) => [w.city, ...(cityByKey(world, w.city)?.links || [])]
+      .some((key) => cur.cities[key]?.owner === player && !cur.sieges?.[key]));
+    // A funded order sees only this month's allowance. National reserves are already protected.
+    if (hero && (helpers.funded || money() >= 48)) {
+      if (money() < 24) record(hero.city, "礼聘" + hero.name + "尚需民政额度 " + (24 - money()) + " 钱");
+      else {
+        cur = recruitWanderingOfficer(world, cur, hero.id);
+        record(hero.city, "丞相礼聘" + hero.name + "入仕 · 24 钱");
       }
     }
-    if ((cur.factions?.[player]?.treasury ?? 0) >= 40 && cur.captives?.length && helpers.resolveCaptive) {
-      try {
-        const capName = cur.officers?.[cur.captives[0].officer]?.name || "降将";
-        cur = helpers.resolveCaptive(cur, cur.captives[0].officer, "recruit");
-        events.push({ turn: cur.turn, kind: "officer", faction: player, text: `🤖 军机自动理狱：已招降在押将领「${capName}」。` });
-      } catch {
-        // Ignore
+    const captive = cur.officers[cur.captives?.[0]?.officer];
+    if (captive && helpers.resolveCaptive) {
+      const cost = captive.loyalty > 85 ? 24 : 14;
+      if (money() >= (helpers.funded ? cost : 40)) {
+        cur = helpers.resolveCaptive(cur, captive.key, "recruit");
+        record(cur.officers[captive.key].city, "招降" + captive.name + " · " + cost + " 钱");
       }
     }
   }
-
-  const constructionReserve = helpers.funded ? 8 : 85;
-  if (flags.autoEconomy && (cur.factions?.[player]?.treasury ?? 0) >= constructionReserve) {
-    const econ = estimateFactionEconomy(cur, player);
-    const buildProp = buildCabinetBriefings(world, cur, { fresh: true }).find((p) => p.action?.kind === "build");
-    if (buildProp && cur.factions[player].treasury >= constructionReserve) {
-      const { cityKey, trackId } = buildProp.action.payload;
-      try {
-        cur = upgradeCityBuilding(world, cur, cityKey, trackId, { actorFaction: player, silent: true });
-        const def = CITY_BUILDINGS_V4[trackId];
-        events.push({
-          turn: cur.turn,
-          kind: "economy",
-          faction: player,
-          text: `🤖 军机自动兴建：依重臣所议，已拨款动工扩建「${cityNameV2(world, cityKey)}」${def.name}（余钱 ${cur.factions[player].treasury}，治安 ${econ.avgOrder}）。`,
-        });
-      } catch {
-        // Ignore
-      }
+  if (flags.autoEconomy && (helpers.funded || money() >= 85)) {
+    const build = buildCabinetBriefings(world, cur, { fresh: true, limit: Infinity }).find((p) => p.action?.kind === "build");
+    if (build) {
+      const { cityKey, trackId } = build.action.payload;
+      const before = money();
+      cur = upgradeCityBuilding(world, cur, cityKey, trackId, { actorFaction: player, silent: true });
+      record(cityKey, cityNameV2(world, cityKey) + "动工兴建" + CITY_BUILDINGS_V4[trackId].name + " · " + (before - money()) + " 钱");
+    } else {
+      const city = Object.values(cur.cities).find(c => c.owner === player && !cur.sieges[c.key] && !c.construction
+        && !c.recruitment && Object.keys(CITY_BUILDINGS_V4).some(key => (c.buildings?.[key] || 0) < 5));
+      if (city) record(city.key, "营建暂缓 · 检查民政余额、储备线和可用工程");
     }
   }
-
   return cur;
 }

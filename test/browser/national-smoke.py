@@ -201,11 +201,120 @@ def migration(browser, url):
     print("15.0 实际旧档导入，迁移前原样备份可下载", flush=True)
 
 
+def command_checks(browser, url, width, height):
+    context, page, tap, errors = playing(browser, url, width, height)
+    click = lambda selector: tap(page.locator(selector))
+    desk = page.locator("#national-dialog")
+    control = lambda name: desk.locator(f'[data-national="{name}"]')
+    mobile = width < 700
+    assert page.locator("#v2-inspector").get_attribute("data-mode") == "command"
+    assert page.locator(".v2-city-pin:not([hidden])").count() == 44
+    if not mobile:
+        assert page.locator("#inspector-body").evaluate("el => el.scrollHeight <= el.clientHeight + 1")
+        click(".cmd-decision button")
+    else:
+        click("#national-map-note")
+    tap(control("route-alliance"))
+    tap(control("choose-route"))
+    tap(control("policy"))
+    before = save(page)
+    for key, result in [("restore", "农垦田庄"), ("advance", "训练"), ("defend", "庞统")]:
+        tap(control("policy-" + key))
+        tap(control("budget-preview"))
+        assert result in desk.locator(".comparison").inner_text()
+        assert before == save(page)
+    tap(control("budget-apply"))
+    click("[data-national-close]")
+    for _ in range(4):
+        page.wait_for_timeout(340)
+        click("#advance-dekad")
+    page.wait_for_timeout(800)
+    state = save(page)
+    assert state["turn"] == 4 and state["autoGovernance"]["autoPersonnel"]
+    assert any("庞统" in ev["text"] and ev["kind"] == "cabinet-work" for ev in state["events"])
+    assert page.locator("#tool-zoom-in").evaluate("""el => {
+        const r = el.getBoundingClientRect()
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el
+    }""")
+    # This exact sequence used to let a distant army swallow a tap on Jiangxia.
+    click('.v2-city-pin[data-city="jiangxia"]')
+    assert "江夏" in page.locator("#command-subject").inner_text()
+    for name, target in [("出征", "#dispatch-to"), ("人事", "#city-set-gov"), ("治理", "#btn-city-drill")]:
+        tap(page.locator("#city-sections button").get_by_text(name, exact=True))
+        assert page.locator(target).is_visible()
+    click("#command-back")
+    page.wait_for_timeout(300)
+    click('.v2-city-pin[data-city="jiangxia"] .v2-city-label')
+    click("#command-back")
+    page.wait_for_timeout(350)
+    tap(page.locator(".v2-army-pin:not([hidden])").first)
+    assert page.locator("#command-subject").is_visible()
+    click("#command-back")
+    page.wait_for_timeout(350)
+    click("#tool-zoom-in")
+    page.wait_for_timeout(260)
+    assert page.locator(".v2-marker-layer").get_attribute("data-zoom-lod") != "far"
+    click("#tool-fit")
+    menu = "#mob-nav-menu" if mobile else "#open-menu"
+    click(menu)
+    click('[data-menu="saves"]')
+    click('[data-slot-save="slot1"]')
+    assert "已更新" in page.locator("#slot-status").inner_text()
+    click('[data-menu="campaign"]')
+    click('[data-sc-year="199"]')
+    click('[data-sc-fac="cao"]')
+    click("#menu-start-game")
+    assert save(page)["year"] == 199 and save(page)["player"] == "cao"
+    click("#mob-nav-corps" if mobile else ".cmd-tools button:nth-child(2)")
+    assert page.locator("#new-corps-mission").input_value() == "defend"
+    assert not page.locator("#new-corps-recruit").is_checked()
+    click("#btn-create-corps")
+    assert save(page)["corps"][0]["mission"] == "defend" and not save(page)["corps"][0]["allowRecruit"]
+    page.locator("[data-corps-mission]").first.select_option("conquer_city")
+    assert save(page)["corps"][0]["mission"] == "defend"
+    click("[data-allow-recruit]")
+    click("[data-save-corps]")
+    corps = save(page)["corps"][0]
+    assert corps["mission"] == "conquer_city" and corps["targetCity"] and corps["allowRecruit"]
+    click('[data-close="court-dialog"]')
+    click(menu)
+    click('[data-menu="saves"]')
+    click('[data-slot-load="slot1"]')
+    assert save(page)["turn"] == 4 and save(page)["player"] == "liu"
+    page.reload()
+    page.locator(".v2-city-pin:not([hidden])").first.wait_for()
+    assert save(page)["autoGovernance"] == state["autoGovernance"]
+    shared["fit"](page, "html")
+    assert not errors, errors
+    context.close()
+    print(width, height, "三案推演、委任回报、军旗避让、城名与城点、缩放、剧本切换和读档", flush=True)
+
+
+def storage_checks(browser, url):
+    raw = "{broken"
+    context, page, tap, errors = playing(browser, url, 390, 844, raw)
+    tap(page.locator("#save-warning"))
+    with page.expect_download() as download:
+        tap(page.locator("#save-recovery"))
+    assert download.value.path().read_text() == raw
+    tap(page.locator('[data-close="menu-dialog"]'))
+    page.evaluate("() => { Storage.prototype.setItem = () => {throw new DOMException('quota', 'QuotaExceededError')} }")
+    tap(page.locator("#advance-dekad"))
+    assert "自动存档失败" in page.locator("#save-warning").inner_text()
+    tap(page.locator("#save-warning"))
+    tap(page.locator('[data-slot-save="slot1"]'))
+    assert "失败" in page.locator("#slot-status").inner_text()
+    assert not errors, errors
+    context.close()
+    print("坏档原件保留、配额不足提示", flush=True)
+
+
 def run(address):
     edge = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("SAN_CHROMIUM_PATH") or (str(edge) if edge.is_file() else None), headless=True)
         for width, height in [(1440, 900), (390, 844)]:
+            command_checks(browser, address, width, height)
             main_route(browser, address, width, height)
             recruitment(browser, address, width, height)
             battlefield(browser, address, width, height)
@@ -213,6 +322,7 @@ def run(address):
         main_route(browser, address, 390, 844, "conserve")
         expedition(browser, address)
         migration(browser, address)
+        storage_checks(browser, address)
         context, page, tap, errors = playing(browser, address, 320, 440)
         tap(page.locator("#mob-nav-cabinet"))
         shared["fit"](page, "html")

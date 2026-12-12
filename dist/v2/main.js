@@ -15,30 +15,41 @@ import { enableCouncil } from "./national-council.js";
 
 const AUTOSAVE_KEY = "jinglue-sanguo:v2:autosave";
 
+const recoveryKey = AUTOSAVE_KEY + ":unreadable";
+let autoBlocked = false;
+
+function warnSave(text) {
+  const warning = document.getElementById("save-warning");
+  warning.textContent = text;
+  warning.hidden = !text;
+}
+
 function loadAutosave(world) {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (raw) return enableCouncil(deserializeStateV2(world, raw));
+    if (raw) {
+      try { return enableCouncil(deserializeStateV2(world, raw)); }
+      catch {
+        // Do not let the first action, refresh or unload destroy an unreadable campaign.
+        const previous = localStorage.getItem(recoveryKey);
+        if (previous && previous !== raw) throw new Error("已有未取回的备份");
+        localStorage.setItem(recoveryKey, raw);
+        warnSave("原自动存档无法读取，已保留原件。点此打开菜单下载。");
+      }
+    }
   } catch {
-    // Fallback to clean start
+    autoBlocked = true;
+    warnSave("自动存档不可用。请从菜单导出当前战局后再离开。");
   }
   return createGameV2(world, 208, "liu", { difficulty: "standard", council: true });
 }
 
-let autosaveTimer = null;
-function saveAutosave(state, immediate = false) {
-  clearTimeout(autosaveTimer);
-  const flush = () => {
-    try {
-      localStorage.setItem(AUTOSAVE_KEY, serializeStateV2(state));
-    } catch {
-      // Ignore storage limits
-    }
-  };
-  if (immediate) {
-    flush();
-  } else {
-    autosaveTimer = setTimeout(flush, 380);
+function saveAutosave(state) {
+  if (autoBlocked) return;
+  try {
+    localStorage.setItem(AUTOSAVE_KEY, serializeStateV2(state));
+  } catch {
+    warnSave("自动存档失败，请从菜单导出当前战局后再离开。");
   }
 }
 
@@ -63,11 +74,25 @@ async function boot() {
   const models = createCouncilModels();
   const $ = (id) => document.getElementById(id);
 
-  window.addEventListener("beforeunload", () => saveAutosave(state, true));
+  $("save-warning").onclick = () => { stopFlow(); ui.openMenuDialog("saves"); };
+  try {
+    const raw = localStorage.getItem(recoveryKey);
+    if (raw) {
+      $("save-recovery").hidden = false;
+      $("save-recovery").onclick = () => {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+        link.download = "jinglue-unreadable.json";
+        link.click();
+        if (!autoBlocked && $("save-warning").textContent.includes("原自动存档")) warnSave("");
+        setTimeout(() => URL.revokeObjectURL(link.href), 0);
+      };
+    }
+  } catch { /* Browser storage may be disabled. */ }
 
   function setState(next) {
     state = next;
-    saveAutosave(state, true);
+    saveAutosave(state);
     councilDesk?.render();
     sound?.setBgmMood?.(computeThreats(world, state).some((t) => t.kind === "siege" || t.kind === "marching") ? "war" : "peace");
   }
@@ -164,13 +189,14 @@ async function boot() {
       stopFlow();
       councilDesk?.reset();
       setState(enableCouncil(fresh));
-      ui.renderAll();
+      ui.showCommand(true);
     },
   });
   councilDesk = createCouncilDesk(world, {
     getState: () => state,
     commit(next) { setState(next); ui.renderAll(); },
     advance: () => manualTurn(),
+    pause: stopFlow,
     locate: (key) => { if (key) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
     fronts: () => ui.openCourtDialog("delegation"),
     cabinet: () => ui.openCabinetDialog(),
@@ -278,9 +304,10 @@ async function boot() {
     ));
     if (epicEv) ui.showEpicBanner?.(epicEv);
 
-    const topEv = evs.find((e) => e.kind === "capture" || e.kind === "vassal")
-      || evs.find((e) => e.kind === "siege_start" || e.kind === "supply_cut" || e.kind === "mission_done")
-      || evs[0];
+    const local = evs.filter(e => e.faction === next.player || e.participants?.includes(next.player));
+    const topEv = local.find(e => ["capture", "siege_start", "supply_cut", "council-invasion"].includes(e.kind))
+      || local.find(e => e.kind === "cabinet-work") || local[0]
+      || evs.find(e => ["weather", "capture", "vassal"].includes(e.kind));
     if (topEv) ui.showTicker(topEv.text);
 
     ui.renderAll();
@@ -307,6 +334,7 @@ async function boot() {
     if (flowing) scheduleNextFlowTick();
   });
 
+  $("v2-inspector").addEventListener("pointerdown", () => { if (flowing) stopFlow(); }, true);
   for (const id of ["open-cabinet", "open-court", "open-log", "open-menu", "seal-btn", "mob-nav-cabinet", "mob-nav-corps", "mob-nav-court", "mob-nav-menu"]) {
     $(id)?.addEventListener("click", () => {
       if (flowing) stopFlow();
@@ -331,6 +359,7 @@ async function boot() {
       setImmersive(false);
       return;
     }
+    if (document.querySelector("dialog[open]")) return;
     const k = ev.key.toLowerCase();
     if (ev.key === " ") {
       if (!document.querySelector("dialog[open]")) {
@@ -377,9 +406,7 @@ async function boot() {
   syncFlowUi();
   councilDesk.render();
 
-  // Initial selection on player's capital / first city (never auto-hijack screen with popups on boot)
-  const firstPlayerCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;
-  ui.selectCity(firstPlayerCity, { expandMobile: false, focusMap: false });
+  ui.showCommand();
 }
 
 boot();

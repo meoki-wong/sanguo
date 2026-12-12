@@ -12,6 +12,23 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
+const boxOverlap = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
+// Preserve the geographic anchor and move only its flag. Never steal a city's tap target.
+function markerPosition(px, py, hw, hh, rect, boxes) {
+  for (let r = 0; r <= 120; r += 12) {
+    const n = r ? 16 : 1;
+    for (let i = 0; i < n; i++) {
+      const x = px + Math.sin(i * Math.PI / 8) * r;
+      const y = py - Math.cos(i * Math.PI / 8) * r;
+      if (x < hw || x > rect.width - hw || y < hh || y > rect.height - hh) continue;
+      const box = [x - hw, y - hh, x + hw, y + hh];
+      if (!boxes.some(other => boxOverlap(other, box))) return [x, y];
+    }
+  }
+  return [px, py];
+}
+
 const SEASON_BG = {
   spring: ["#b8c4ae", "#9dbbb0", "#82a3a1", "#e6d6b1"],
   summer: ["#b5bf9f", "#8eb3ad", "#67969e", "#dad1a6"],
@@ -124,6 +141,7 @@ export function createMapV2(world, stage, callbacks = {}) {
   // Reusable DOM pins
   const cityPins = new Map();
   const armyPins = new Map();
+  let mapExclusions = [];
   const fortPins = new Map();
 
   // Performance instrumentation
@@ -206,7 +224,7 @@ export function createMapV2(world, stage, callbacks = {}) {
 
     let topInset = 0;
     let bottomInset = 0;
-    if (typeof document !== "undefined" && r.width <= 900) {
+    if (window.innerWidth <= 900 && document.body.dataset.immersive !== "true") {
       const topbar = document.querySelector(".v2-topbar");
       if (topbar) {
         const tb = topbar.getBoundingClientRect();
@@ -224,14 +242,8 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
     }
     const availH = Math.max(180, r.height - topInset - bottomInset);
-    const scale = Math.min(r.width / field[0].span, availH / field[1].span);
-    if (r.width <= 900) {
-      const safeCenterY = topInset + availH * 0.49;
-      cachedFit = { scale, left: (r.width - width * scale) / 2, top: safeCenterY - (height / 2) * scale };
-    } else {
-      const spaceBelow = Math.max(0, r.height - field[1].span * scale) * 0.22;
-      cachedFit = { scale, left: (r.width - width * scale) / 2, top: (r.height - height * scale) / 2 - spaceBelow };
-    }
+    const scale = Math.min((r.width - 16) / field[0].span, (availH - Math.min(96, availH * .18)) / field[1].span);
+    cachedFit = { scale, left: (r.width - width * scale) / 2, top: topInset + (availH - height * scale) / 2 };
     return { rect: cachedRect, fit: cachedFit };
   }
 
@@ -466,6 +478,15 @@ export function createMapV2(world, stage, callbacks = {}) {
       baseCtx.restore();
     }
 
+    // Fade the finite terrain layer into the seasonal paper beyond the map's extent.
+    baseCtx.globalCompositeOperation = "destination-in";
+    const fade = baseCtx.createLinearGradient(0, 0, 0, height);
+    fade.addColorStop(0, "transparent");
+    fade.addColorStop(.09, "#000");
+    fade.addColorStop(.90, "#000");
+    fade.addColorStop(1, "transparent");
+    baseCtx.fillStyle = fade;
+    baseCtx.fillRect(0, 0, width, height);
     baseCtx.restore();
   }
 
@@ -509,7 +530,7 @@ export function createMapV2(world, stage, callbacks = {}) {
   function syncArmyPins(rect, fit) {
     if (!state) return;
     const activeIds = new Set();
-    const placedBoxes = [];
+    const placedBoxes = mapExclusions.slice();
     for (const army of state.armies || []) {
       if (army.troops <= 0) continue;
       activeIds.add(army.id);
@@ -545,7 +566,6 @@ export function createMapV2(world, stage, callbacks = {}) {
       const spec = TROOP_TYPES[army.troopType] || TROOP_TYPES.infantry;
       const elite = army.eliteUnit ? ELITE_UNITS_V7[army.eliteUnit] : null;
       const surname = off?.name ? [...off.name][0] : (army.escortName ? "辎" : "军");
-      pin.icon.textContent = elite ? elite.icon : spec.icon;
       const troopsK = army.troops >= 1000 ? `${(army.troops / 1000).toFixed(1)}k` : String(army.troops);
       const waitMark = (army.delayDekads || 0) > 0 ? "⏳" : "";
       pin.text.textContent = `${waitMark}${surname} ${troopsK}`;
@@ -559,20 +579,33 @@ export function createMapV2(world, stage, callbacks = {}) {
       const [wx, wy] = interpolatedArmyPos(army);
       const [vx, vy] = toView([wx, wy]);
       const px = fit.left + vx * fit.scale;
-      let py = fit.top + vy * fit.scale;
-      for (const [ox, oy] of placedBoxes) {
-        if (Math.abs(px - ox) < 46 && Math.abs(py - oy) < 20) {
-          py = oy + (py >= oy ? 21 : -21);
-        }
-      }
-      const hidden = px < -20 || px > rect.width + 20 || py < -20 || py > rect.height + 20;
+      const py = fit.top + vy * fit.scale;
+      const compact = camera.zoom < (rect.width < 700 ? 1.85 : 1.32) && army.id !== selectedArmyId;
+      pin.btn.dataset.compact = String(compact);
+      pin.icon.textContent = compact ? surname : (elite ? elite.icon : spec.icon);
+      const hidden = px < 0 || px > rect.width || py < 0 || py > rect.height;
       if (pin.lastHidden !== hidden) {
         pin.btn.hidden = hidden;
         pin.lastHidden = hidden;
       }
       if (!hidden) {
-        placedBoxes.push([px, py]);
-        const tf = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%)`;
+        const hw = compact ? 13 : 44;
+        const hh = compact ? 14 : 13;
+        const [x, y] = markerPosition(px, py, hw, hh, rect, placedBoxes);
+        placedBoxes.push([x - hw, y - hh, x + hw, y + hh]);
+        if (x !== px || y !== py) {
+          ctx.save();
+          const scale = canvas.width / rect.width;
+          ctx.setTransform(scale, 0, 0, scale, 0, 0);
+          ctx.strokeStyle = "#332616b0";
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+          ctx.restore();
+        }
+        const tf = "translate3d(" + x.toFixed(1) + "px," + y.toFixed(1) + "px,0) translate(-50%,-50%)";
         if (pin.lastTransform !== tf) {
           pin.btn.style.transform = tf;
           pin.lastTransform = tf;
@@ -597,7 +630,8 @@ export function createMapV2(world, stage, callbacks = {}) {
       const isPass = Boolean(HISTORICAL_PASSES[eKey]);
       const ownAdj = state.cities[a]?.owner === state.player || state.cities[b]?.owner === state.player;
       const showAnchor = overlayMode === "forts" && (isPass || ownAdj);
-      const showZoomPass = isPass && camera.zoom >= 1.5;
+      const showZoomPass = isPass && camera.zoom >= 1.9;
+      if (camera.zoom < 1.35 && !showAnchor && selectedEdgeKey !== eKey && fort?.faction !== state.player) continue;
       if (!fort && !showAnchor && !showZoomPass && selectedEdgeKey !== eKey) continue;
 
       shownKeys.add(eKey);
@@ -643,6 +677,7 @@ export function createMapV2(world, stage, callbacks = {}) {
         pin.btn.style.transform = tf;
         pin.lastTransform = tf;
       }
+      mapExclusions.push([px-32, py-11, px+32, py+11]);
       pin.btn.dataset.selected = String(selectedEdgeKey === eKey);
       pin.btn.dataset.built = String(Boolean(fort));
 
@@ -673,7 +708,7 @@ export function createMapV2(world, stage, callbacks = {}) {
 
   function syncCityPins(rect, fit) {
     if (!state) return;
-    const isH5 = rect.width <= 900;
+    const isH5 = window.innerWidth <= 900;
     const placedLabels = [];
     const occupied = [];
     const entries = [];
@@ -735,7 +770,7 @@ export function createMapV2(world, stage, callbacks = {}) {
         pin.meta.textContent = trapIcon || "";
       }
 
-      occupied.push([px - 6, py - 6, px + 6, py + 6]);
+      occupied.push([px - 10, py - 10, px + 10, py + 10]);
       entries.push({ c, city, pin, px, py, besieged });
     }
 
@@ -744,30 +779,50 @@ export function createMapV2(world, stage, callbacks = {}) {
       return p(b) - p(a);
     });
 
-    const boxOverlap = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    const strategic = camera.zoom < 1.15 && overlayMode === "standard";
+    const labeledOwners = new Set();
+    if (strategic) entries.sort((a, b) => Number(b.c.key === selectedCity) - Number(a.c.key === selectedCity)
+      || b.city.troops - a.city.troops);
     for (const item of entries) {
-      const { c, pin, px, py } = item;
-      const w = c.name.length * (isH5 ? 10.5 : 11.5) + (pin.meta.textContent ? 28 : 8);
+      const { c, city, pin, px, py } = item;
+      const anchor = strategic && !labeledOwners.has(city.owner) && c.key !== selectedCity;
+      const name = anchor ? state.factions[city.owner]?.name || c.name : c.name;
+      pin.btn.dataset.anchor = String(anchor);
+      pin.btn.style.setProperty("--force", factionColor(city.owner));
+      pin.btn.setAttribute("aria-label", anchor ? name + " · " + c.name : c.name);
+      pin.label.querySelector("b").textContent = name;
+      if (strategic) pin.meta.textContent = "";
+      if (strategic && !anchor && c.key !== selectedCity && !item.besieged && (isH5 || city.owner !== state.player)) {
+        pin.label.hidden = true;
+        continue;
+      }
+      const w = name.length * (anchor ? 14 : 12) + (pin.meta.textContent ? 58 : 16);
       const candidates = [
-        ["right", [px + 9, py - 9, px + 9 + w, py + 9]],
-        ["left", [px - 9 - w, py - 9, px - 9, py + 9]],
-        ["bottom", [px - w / 2, py + 9, px + w / 2, py + 26]],
-        ["top", [px - w / 2, py - 26, px + w / 2, py - 9]],
+        ["right", [px + 12, py - 12, px + 12 + w, py + 12]],
+        ["left", [px - 12 - w, py - 12, px - 12, py + 12]],
+        ["bottom", [px - w / 2, py + 12, px + w / 2, py + 36]],
+        ["top", [px - w / 2, py - 36, px + w / 2, py - 12]],
       ];
       const chosen = candidates.find(([, box]) => (
         box[0] >= 2 && box[2] <= rect.width - 2 && box[1] >= 4 && box[3] <= rect.height - 4
-        && !occupied.some((ob) => boxOverlap(ob, box))
-        && !placedLabels.some((ob) => boxOverlap(ob, box))
+        && !occupied.some(ob => boxOverlap(ob, box))
+        && !placedLabels.some(ob => boxOverlap(ob, box))
       ));
-      if (chosen) {
-        pin.label.hidden = false;
-        pin.btn.dataset.side = chosen[0];
-        placedLabels.push(chosen[1]);
-      } else {
-        pin.label.hidden = !(c.key === selectedCity || item.besieged);
-        pin.btn.dataset.side = "right";
+      pin.label.hidden = !chosen && c.key !== selectedCity;
+      if (anchor) {
+        if (chosen) labeledOwners.add(city.owner);
+        else {
+          pin.btn.dataset.anchor = "false";
+          pin.btn.setAttribute("aria-label", c.name);
+        }
+      }
+      if (!pin.label.hidden) {
+        const [side, box] = chosen || candidates[py > rect.height / 2 ? 3 : 2];
+        pin.btn.dataset.side = side;
+        placedLabels.push(box);
       }
     }
+    mapExclusions = occupied.concat(placedLabels);
   }
 
   function draw() {

@@ -2,7 +2,7 @@ import { cityNameV2, formatCalendar, isHostileV2 } from "./constants.js";
 import { advanceDekad } from "./engine.js";
 import { estimateFactionEconomy } from "./court.js";
 import {
-  campaignRoutes, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, jiangxiaPeaceIssue, mobilizeJiangxiaReserve,
+  mandates, recommendedMandates, campaignRoutes, chooseRecovery, councilBalance, councilPresets, handOverCouncil, issueCouncilPlan, jiangxiaPeaceIssue, mobilizeJiangxiaReserve,
   negotiateJiangxiaPeace, orderedFronts, pickCouncilHeir, readCouncilReceipt, recordCouncilEnding, recoveryPolicies,
   resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
 } from "./national-council.js";
@@ -50,6 +50,7 @@ export function createCouncilDesk(world, api) {
   let tab = "brief";
   let focusCity;
   let limitDraft;
+  let permissions;
   let expanded = false;
   let proposedRoute;
   let comparison;
@@ -69,7 +70,11 @@ export function createCouncilDesk(world, api) {
   }
 
   function open(pane = "brief", city) {
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      limitDraft = comparison = permissions = proposedRoute = undefined;
+      expanded = false;
+      dialog.showModal();
+    }
     focusCity = city;
     select(pane);
   }
@@ -86,7 +91,7 @@ export function createCouncilDesk(world, api) {
     const stock = state.factions[state.player];
     const balance = councilBalance(state);
     const economy = estimateFactionEconomy(state, state.player);
-    const opening = state.year === 208 && state.player === "liu" && port.owner === state.player;
+    const opening = !data.continued && state.year === 208 && state.player === "liu" && port.owner === state.player;
     if (opening) {
       const title = data.route ? campaignRoutes[data.route.kind].label : "江夏立足 · 208";
       const forces = state.armies.filter((unit) => unit.targetCity === key && unit.stance !== "retreat" && isHostileV2(state, state.player, unit.faction));
@@ -123,6 +128,7 @@ export function createCouncilDesk(world, api) {
       desc("国库 " + stock.treasury + " 钱 · 国粮 " + stock.grain + " 石"
         + (balance ? " · 本月余 " + balance.coins + " 钱 / " + balance.grain + " 粮" : "")),
       desc("月度净收 " + signed(economy.netTreasury) + " 钱 / " + signed(economy.netGrain) + " 粮，已计军饷与工程用工"),
+      desc("月末委任 · " + (Object.keys(mandates).filter(k => state.autoGovernance[k]).map(k => mandates[k]).join("、") || "尚未授权")),
       group(button(policy ? "调整方略" : "制定方略", "policy", () => select("policy"), "primary"),
         button("推进一旬", "advance", () => leave(api.advance)),
         button("地图定位", "locate-brief", () => leave(api.locate, opening ? key : Object.values(state.cities).find(({ owner }) => owner === state.player)?.key)))));
@@ -130,9 +136,23 @@ export function createCouncilDesk(world, api) {
 
   function policy(state) {
     limitDraft ??= { ...(state.council.policy ?? councilPresets.defend), objective: state.council.policy?.objective ?? "defend" };
+    permissions ??= state.council.policy || Object.values(state.autoGovernance).some(Boolean)
+      ? Object.fromEntries(Object.keys(mandates).map(k => [k, Boolean(state.autoGovernance[k])]))
+      : recommendedMandates(limitDraft.objective);
+    const draftPlan = current => issueCouncilPlan(current, limitDraft.objective, limitDraft, permissions);
+    const authority = group(...Object.entries(mandates).map(([key, name]) => {
+      const toggle = button(name, "permit-" + key, () => {
+        permissions[key] = !permissions[key];
+        comparison = undefined;
+        render();
+      });
+      toggle.setAttribute("aria-pressed", String(permissions[key]));
+      return toggle;
+    }));
+    authority.classList.add("mandate-switches");
     const row = group(...Object.entries(councilPresets).map(([key, preset]) => {
       const control = button(preset.label, "policy-" + key, () => {
-      limitDraft = { ...preset, objective: key }; comparison = undefined; render();
+        limitDraft = { ...preset, objective: key }; permissions = recommendedMandates(key); comparison = undefined; render();
       });
       control.setAttribute("aria-pressed", String(limitDraft.objective === key));
       return control;
@@ -144,32 +164,50 @@ export function createCouncilDesk(world, api) {
       input.min = 0;
       input.max = key === "columns" ? 20 : key === "recruits" ? 9999 : 999;
       input.value = limitDraft[key];
-      input.onchange = () => { limitDraft[key] = input.valueAsNumber; comparison = undefined; };
+      input.oninput = () => { limitDraft[key] = input.valueAsNumber; comparison = undefined; content.querySelector(".comparison")?.remove(); };
       return labeled(label, input);
     });
-    content.append(card("全国月度方略", row, desc("钱粮由战区按优先级支用，州牧与军机处共享民政份额。守土方略可以调用战备仓。"),
+    const advice = {
+      defend: "优先在江夏或受威胁的城市备粮。礼聘一名在野人才需 24 钱。",
+      restore: "优先投资城建。民政开支与州牧共享，工程和征兵争用同一城的劳力。",
+      advance: "为战区预留更多军粮。进攻由你指定目标的军团择机执行。",
+    };
+    content.append(card("全国月度方略", row, desc(advice[limitDraft.objective]),
+      node("strong", "月末委任 · 可逐项开关"), authority,
+      desc((permissions.autoDrill ? "每月练一城边军至训练不低于 80，每次 18 钱、12 粮。" : "")
+        + (permissions.autoPersonnel && limitDraft.civil < 24 ? "民政上限不足 24 钱，无法礼聘在野人才。" : "")
+        + "切换方略会重选委任，颁布后生效。"),
       ...(expanded ? [group(...inputs)] : [desc(Object.entries(values).map(([key, label]) => label + " " + limitDraft[key]).join(" · "))]),
       group(button(expanded ? "收起额度" : "修改额度", "budget-edit", () => { expanded = !expanded; render(); }),
         button("推演三旬", "budget-preview", () => {
           try {
             const settle = (initial) => {
               let next = initial;
-              for (let i = 0; i < 3 && next.outcome === "ongoing"; i++) next = advanceDekad(world, next);
+              const work = [];
+              for (let i = 0; i < 3 && next.outcome === "ongoing"; i++) {
+                next = advanceDekad(world, next);
+                work.push(...next.lastTurnEvents.filter(e => ["cabinet-work", "council-provisions-stock"].includes(e.kind)).map(e => e.text.replace("军机自动理政 · ", "")));
+              }
               const stock = next.factions[next.player];
               const limited = Object.values(next.council.month?.lines ?? {}).filter(({ constrained }) => constrained).length;
               const ownCities = Object.values(next.cities).filter(({ owner }) => owner === next.player);
               const troops = ownCities.reduce((sum, city) => sum + city.troops, 0);
               const recruits = ownCities.reduce((sum, city) => sum + (city.recruitment?.amount ?? 0), 0);
-              return stock.treasury + " 钱 / " + stock.grain + " 粮 · 驻军 " + troops + " · 编练 " + recruits + " · 拨付受限 " + limited + " 项";
+              return stock.treasury + " 钱 / " + stock.grain + " 粮 · 驻军 " + troops + " · 编练 " + recruits + " · 拨付受限 " + limited + " 项" + (work.length ? "。 " + [...new Set(work)].join("，") : "");
             };
-            comparison = [settle(state), settle(issueCouncilPlan(state, limitDraft.objective, limitDraft))];
+            comparison = [settle(state), settle(draftPlan(state))];
             render();
           } catch (error) { message.textContent = error.message; }
         }),
-        button("颁布方略", "budget-apply", () => mutate((current) => issueCouncilPlan(current, limitDraft.objective, limitDraft),
-          "全国拨款与储备线已生效。", () => { tab = "brief"; limitDraft = undefined; comparison = undefined; }), "primary"))));
-    if (comparison) content.append(card("三旬对照", desc("现行 · " + comparison[0]), desc("新案 · " + comparison[1]),
-      desc("按当前局势和规则对手推演。新情报、外交变动或模型决策会影响实际结果。")));
+        button("颁布方略", "budget-apply", () => mutate(draftPlan,
+          "全国预算与委任已生效。", () => { tab = "brief"; limitDraft = permissions = comparison = undefined; content.scrollTop = 0; }), "primary"))));
+    if (comparison) {
+      const preview = card("三旬对照", desc("现行 · " + comparison[0]), desc("新案 · " + comparison[1]),
+      desc("按当前局势和规则对手推演。新情报、外交变动或模型决策会影响实际结果。"));
+      preview.classList.add("comparison");
+      content.append(preview);
+      content.scrollTop = content.scrollHeight;
+    }
   }
 
   function pending(state) {
@@ -252,9 +290,10 @@ export function createCouncilDesk(world, api) {
     if (mobile) mobile.firstChild.textContent = "国策";
     const urgent = state.council.receipts.filter(({ urgent, seen }) => urgent && !seen).length;
     const field = state.year === 208 && state.player === "liu" && state.cities.jiangxia?.owner === state.player;
-    callout.hidden = !field && !urgent;
-    callout.textContent = urgent ? "待决 " + urgent : state.council.route ? "江夏战役" : "江夏 · 择定立足方略";
-    callout.onclick = () => open(urgent ? "pending" : "brief");
+    callout.hidden = false;
+    const choosingRoute = field && !state.council.route && !state.council.continued;
+    callout.textContent = urgent ? "待决 " + urgent : choosingRoute ? "江夏 · 择定方略" : !state.council.policy ? "制定国策与委任" : councilPresets[state.council.policy.objective].label + " · 国策";
+    callout.onclick = () => { api.pause(); open(urgent ? "pending" : choosingRoute || state.council.policy ? "brief" : "policy"); };
     if (!dialog.open) return;
     tabs.replaceChildren(...Object.entries({ brief: "国势", policy: "方略", pending: "待决", fronts: "战区", journal: "纪事", model: "模型" })
       .map(([key, label]) => {

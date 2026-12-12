@@ -8,6 +8,7 @@
   <title>经略三国 9.0 · 全国统筹</title>
   <link rel="stylesheet" href="./v2/style.css">
   <link rel="stylesheet" href="./v2/council.css">
+  <link rel="stylesheet" href="./v2/command.css">
   <script type="module" src="./v2/main.js"></script>
 </head>
 <body data-immersive="false">
@@ -17,7 +18,6 @@
       <div class="v2-title-meta">
         <div class="v2-title-row">
           <h1>经略三国</h1>
-          <span class="v2-ver-pill">9.0</span>
           <button type="button" class="v2-weather-pill" id="v2-weather" title="当前时令天时"></button>
         </div>
         <div class="v2-date-line" id="v2-date">199年1月上旬</div>
@@ -32,7 +32,7 @@
     </dl>
 
     <div class="v2-actions">
-      <button type="button" class="v2-btn secondary" id="open-national" aria-haspopup="dialog">全国</button>
+      <button type="button" class="v2-btn secondary" id="open-national" aria-haspopup="dialog">国策</button>
       <button type="button" class="v2-btn secondary" id="open-cabinet" title="军机处：审阅重臣建言、税率调控与理政托管 (B)">军机处<span class="v2-dot-badge" id="cabinet-badge" hidden>0</span></button>
       <button type="button" class="v2-btn quiet" id="open-court" title="朝堂六卿、委任军团、地方州牧、郡国农商与外交 (C)">朝堂</button>
       <button type="button" class="v2-btn quiet" id="open-log" title="战局大事纪要 (L)">奏报</button>
@@ -55,11 +55,11 @@
       <div class="v2-direct-order-bar" id="v2-direct-order-bar" role="status" hidden></div>
       <div class="v2-pending-dock" id="v2-pending-dock" aria-label="待阅急报信札" hidden></div>
       <div class="v2-mission-strip" id="v2-mission-strip" hidden></div>
-      <div class="v2-onboarding" id="v2-onboarding" hidden></div>
       <div class="v2-alert-strip" id="v2-alert-strip" hidden></div>
 
       <div class="v2-map-tools" id="v2-map-tools">
         <button type="button" class="v2-tool-btn" id="tool-fit" title="重置全图视角">全图</button>
+        <button type="button" class="v2-tool-btn" id="tool-cities" aria-pressed="false" title="在全国视角显示城名">城名</button>
         <button type="button" class="v2-tool-btn" id="tool-corps" aria-pressed="false" title="显示军团辖区色彩与战略攻势箭头">军团</button>
         <button type="button" class="v2-tool-btn" id="tool-economy" aria-pressed="false" title="显示全境农商繁荣度与治安热力">繁荣</button>
         <button type="button" class="v2-tool-btn" id="tool-supply" aria-pressed="false" title="显示大军粮道与补给状态">粮道</button>
@@ -70,6 +70,7 @@
       </div>
 
       <div class="v2-ticker" id="v2-ticker" role="status" hidden></div>
+      <button type="button" id="save-warning" hidden></button>
       <button type="button" class="v2-btn secondary" id="national-map-note" aria-haspopup="dialog" hidden></button>
       <div class="v2-tooltip" id="v2-tooltip" hidden></div>
     </section>
@@ -80,6 +81,12 @@
         <span class="v2-handle-summary" id="inspector-handle-summary">点击地图城池或军团下达军令</span>
         <span class="v2-handle-toggle" id="inspector-handle-toggle">展开 ▴</span>
       </button>
+      <div class="command-bar" id="command-bar" hidden>
+        <button type="button" id="command-back">‹ 全国</button>
+        <strong id="command-subject"></strong>
+        <button type="button" id="command-focus">定位</button>
+      </div>
+      <nav id="city-sections" hidden aria-label="城池指令"></nav>
       <div class="v2-inspector-body" id="inspector-body"></div>
     </aside>
   </main>
@@ -99,19 +106,19 @@
     <div class="v2-dialog-shell">
       <header class="v2-dialog-head">
         <div>
-          <h2 id="court-title">朝堂军政枢密院</h2>
+          <h2 id="court-title">朝堂</h2>
           <p class="v2-dialog-sub" id="court-sub">统筹麾下将领、在途军团、多边盟约与战局奏报</p>
         </div>
         <button type="button" class="v2-btn quiet" data-close="court-dialog">关闭</button>
       </header>
       <nav class="v2-tabs" id="court-tabs" role="tablist">
-        <button type="button" class="v2-tab" data-tab="offices" aria-selected="true">朝堂官职</button>
-        <button type="button" class="v2-tab" data-tab="reforms" aria-selected="false">变法谍网</button>
-        <button type="button" class="v2-tab" data-tab="delegation" aria-selected="false">军团州牧</button>
-        <button type="button" class="v2-tab" data-tab="cities" aria-selected="false">郡国农商</button>
-        <button type="button" class="v2-tab" data-tab="roster" aria-selected="false">将领军团</button>
-        <button type="button" class="v2-tab" data-tab="diplomacy" aria-selected="false">天下外交</button>
-        <button type="button" class="v2-tab" data-tab="chronicle" aria-selected="false">大势奏报</button>
+        <button type="button" class="v2-tab" data-tab="offices" aria-selected="true">官职</button>
+        <button type="button" class="v2-tab" data-tab="reforms" aria-selected="false">变法</button>
+        <button type="button" class="v2-tab" data-tab="delegation" aria-selected="false">委任</button>
+        <button type="button" class="v2-tab" data-tab="cities" aria-selected="false">城池</button>
+        <button type="button" class="v2-tab" data-tab="roster" aria-selected="false">武将</button>
+        <button type="button" class="v2-tab" data-tab="diplomacy" aria-selected="false">外交</button>
+        <button type="button" class="v2-tab" data-tab="chronicle" aria-selected="false">奏报</button>
       </nav>
       <div class="v2-dialog-body" id="court-body"></div>
     </div>
@@ -121,8 +128,8 @@
     <div class="v2-dialog-shell">
       <header class="v2-dialog-head">
         <div>
-          <h2 id="cabinet-title">🏛️ 军机处 · 中枢决断阁</h2>
-          <p class="v2-dialog-sub" id="cabinet-sub">重臣汇总天下要务与建言，一键朱批准奏或开启重臣自动托管</p>
+          <h2 id="cabinet-title">重臣建言</h2>
+          <p class="v2-dialog-sub" id="cabinet-sub">查看各部提议，调整税赋与委任</p>
         </div>
         <button type="button" class="v2-btn quiet" data-close="cabinet-dialog">关闭</button>
       </header>
@@ -134,12 +141,18 @@
     <div class="v2-dialog-shell">
       <header class="v2-dialog-head">
         <div>
-          <h2 id="menu-title">经略三国 9.0 · 剧本、存档与设置</h2>
-          <p class="v2-dialog-sub">择定汉末三国十一大史实剧本，运筹壮丁练兵、险关兵法、破招会战与变法谍网</p>
+          <h2 id="menu-title">经略三国</h2>
         </div>
         <button type="button" class="v2-btn quiet" data-close="menu-dialog">返回战局</button>
       </header>
+      <nav class="v2-tabs" aria-label="战局管理">
+        <button type="button" class="v2-tab" data-menu="campaign">选剧本</button>
+        <button type="button" class="v2-tab" data-menu="saves">存读档</button>
+        <button type="button" class="v2-tab" data-menu="settings">视听与会战</button>
+      </nav>
       <div class="v2-dialog-body" id="menu-body"></div>
+      <p id="slot-status" role="status"></p>
+      <button type="button" class="v2-btn quiet" id="save-recovery" hidden>下载无法读取的原档</button>
     </div>
   </dialog>
 
@@ -221,11 +234,11 @@
   </dialog>
 
   <nav class="v2-mobile-nav" id="v2-mobile-nav" aria-label="移动端主导航">
-    <button type="button" class="v2-mob-btn" id="mob-nav-map"><span>🗺️</span><small>沙盘</small></button>
-    <button type="button" class="v2-mob-btn" id="mob-nav-cabinet"><span>🏛️</span><small>国策<b class="v2-mob-badge" id="mob-cabinet-badge" hidden>0</b></small></button>
-    <button type="button" class="v2-mob-btn" id="mob-nav-corps"><span>🚩</span><small>军团</small></button>
-    <button type="button" class="v2-mob-btn" id="mob-nav-court"><span>👑</span><small>朝堂</small></button>
-    <button type="button" class="v2-mob-btn" id="mob-nav-menu"><span>⚙️</span><small>菜单</small></button>
+    <button type="button" class="v2-mob-btn" id="mob-nav-map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V5l6-2 6 2 6-2v15l-6 2-6-2zM9 3v15m6-13v15"/></svg><small>全国</small></button>
+    <button type="button" class="v2-mob-btn" id="mob-nav-cabinet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h15v14H6V5a2 2 0 1 0-4 0v12q0 4 4 4h14q2 0 2-4h-3M10 8h5m-5 4h5"/></svg><small>国策<b class="v2-mob-badge" id="mob-cabinet-badge" hidden>0</b></small></button>
+    <button type="button" class="v2-mob-btn" id="mob-nav-corps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 22V2m0 2c6-5 10 4 16 0v10c-6 4-10-5-16 0"/></svg><small>军团</small></button>
+    <button type="button" class="v2-mob-btn" id="mob-nav-court"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 9 10-6 10 6H2zm4 3v6m6-6v6m6-6v6M3 21h18"/></svg><small>朝堂</small></button>
+    <button type="button" class="v2-mob-btn" id="mob-nav-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg><small>菜单</small></button>
   </nav>
 </body>
 </html>

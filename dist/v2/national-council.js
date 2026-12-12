@@ -4,7 +4,7 @@ import {
 } from "./constants.js";
 
 export const councilPresets = {
-  defend: { label: "守土待机", coins: 36, grain: 78, retainCoins: 32, retainGrain: 45, civil: 16, recruits: 550, columns: 3 },
+  defend: { label: "守土待机", coins: 36, grain: 78, retainCoins: 32, retainGrain: 45, civil: 24, recruits: 550, columns: 3 },
   restore: { label: "息兵养民", coins: 52, grain: 55, retainCoins: 36, retainGrain: 45, civil: 40, recruits: 350, columns: 2 },
   advance: { label: "夺路拓境", coins: 36, grain: 125, retainCoins: 26, retainGrain: 30, civil: 10, recruits: 850, columns: 4 },
 };
@@ -44,13 +44,29 @@ export function councilPlan(state) {
   return state.council?.policy ?? null;
 }
 
-export function issueCouncilPlan(state, objective, overrides = {}) {
+export const mandates = {
+  autoDefense: "危城驰援", autoPersonnel: "招贤劝降", autoEconomy: "营建城邑", autoDrill: "边军操练",
+};
+
+export function recommendedMandates(objective) {
+  return { autoDefense: true, autoPersonnel: objective === "defend",
+    autoEconomy: objective === "restore", autoDrill: objective === "advance" };
+}
+
+export function issueCouncilPlan(state, objective, overrides = {}, authorization) {
   if (!state.council || state.outcome !== "ongoing" || !has(councilPresets, objective)) throw new Error("请选择可颁布的全国方略。");
   const { label, ...defaults } = councilPresets[objective];
   const policy = { objective, ...Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, overrides[key] ?? value])) };
   if (!validPlan(policy)) throw new Error("请核对月度钱粮额度、民政份额和储备线。");
   const next = structuredClone(state);
   next.council.policy = policy;
+  // A budget change alone never grants the cabinet new powers.
+  if (authorization) {
+    for (const key of Object.keys(mandates)) {
+      if (typeof authorization[key] !== "boolean") throw new Error("请确认各项委任权限。");
+      next.autoGovernance[key] = authorization[key];
+    }
+  }
   return next;
 }
 

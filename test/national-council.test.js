@@ -13,13 +13,62 @@ import { campaignMarchGrain, expeditionGarrison, WEATHER_CATALOG } from "../dist
 import { assessExpedition } from "../dist/v2/expedition.js";
 import {
   chooseRecovery, handOverCouncil, issueCouncilPlan, negotiateJiangxiaPeace, pickCouncilHeir,
-  recordCouncilEnding, registerCouncilTransfers, resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
+  recommendedMandates, recordCouncilEnding, registerCouncilTransfers, resumeCouncilCampaign, setCouncilFront, startJiangxiaRoute,
 } from "../dist/v2/national-council.js";
 import { importCouncilSave } from "../dist/v2/save-migration.js";
 
 const world = enrichWorld(JSON.parse(readFileSync(new URL("../dist/assets/world.json", import.meta.url))));
 const opening = (year = 208, faction = "liu") => createGameV2(world, year, faction, { council: true });
 const checkSave = (state) => assert.deepEqual(deserializeStateV2(world, serializeStateV2(state)), state);
+
+test("the three proposed mandates create different, funded outcomes in an unmodified opening", () => {
+  const original = opening();
+  const month = plan => {
+    let state = plan;
+    for (let i = 0; i < 3; i++) state = advanceDekad(world, state);
+    checkSave(state);
+    return state;
+  };
+  const manual = month(issueCouncilPlan(original, "defend"));
+  const simulate = key => month(issueCouncilPlan(original, key, {}, recommendedMandates(key)));
+  const guard = simulate("defend");
+  const farms = simulate("restore");
+  const train = simulate("advance");
+  assert.equal(guard.council.month.civil, 24);
+  assert.equal(guard.factions.liu.treasury, manual.factions.liu.treasury - 24);
+  assert.equal(Object.values(guard.officers).filter(o => o.faction === "liu").length,
+    Object.values(manual.officers).filter(o => o.faction === "liu").length + 1);
+  assert.equal(farms.cities.jiangxia.construction.trackId, "farm");
+  assert.equal(farms.council.month.civil, 33);
+  assert.equal(train.council.month.lines.drill.coins, 18);
+  assert.equal(train.council.month.lines.drill.grain, 12);
+  assert.equal(train.council.month.civil, 0);
+  assert.ok(train.cities.jiangxia.training > manual.cities.jiangxia.training);
+  for (const sample of [guard, farms, train]) {
+    assert.ok(sample.events.some(e => e.kind === "cabinet-work"));
+    assert.ok(!sample.armies.some(a => a.faction === sample.player && a.stance === "attack"));
+  }
+  assert.deepEqual(original, opening());
+});
+
+test("delegation observes opt-outs, shared civil caps, protected reserves and existing orders", () => {
+  const all = { autoDefense: true, autoPersonnel: true, autoEconomy: true, autoDrill: true };
+  let next = issueCouncilPlan(opening(), "advance", { civil: 23, retainGrain: 300 }, all);
+  const start = structuredClone(next);
+  for (let i = 0; i < 3; i++) next = advanceDekad(world, next);
+  assert.equal(next.council.month.lines.drill.coins, 0);
+  assert.equal(next.council.month.grain, 0);
+  assert.ok(next.council.month.civil <= 23);
+  assert.ok(next.events.some(e => e.kind === "cabinet-work" && e.text.includes("礼聘")));
+  assert.deepEqual(issueCouncilPlan(next, "restore").autoGovernance, all);
+  assert.throws(() => issueCouncilPlan(next, "advance", {}, { autoDefense: true }));
+  const off = Object.fromEntries(Object.keys(all).map(key => [key, false]));
+  next = issueCouncilPlan(start, "advance", {}, off);
+  for (let i = 0; i < 3; i++) next = advanceDekad(world, next);
+  assert.equal(next.council.month.coins, 0);
+  assert.ok(!next.events.some(e => e.kind === "cabinet-work"));
+  checkSave(next);
+});
 
 for (const route of ["alliance", "defense", "conserve"]) {
   test("the normal Jiangxia opening can earn the " + route + " conclusion with real rivals", () => {
