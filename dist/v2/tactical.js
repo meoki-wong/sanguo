@@ -1,5 +1,6 @@
 // 经略三国 8.0 — 兵法战术会战沙盘（战前阵型克制 + 险关/江渡/平野地形宽度 + 敌将蓄力破招反制 + 士气炸营）
 
+import {rampart} from "./terrain-details.js";
 import {
   TROOP_TYPES, cityByKey, cityNameV2, clamp, factionColor, factionNameV2, roadTerrain,
   troopCounterEffect,
@@ -904,11 +905,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const wx = playerIsAttacker ? 535 : 185;
       const wallRatio = sim.wall / Math.max(1, sim.wallMax);
       ctx.save();
-      ctx.fillStyle = wallRatio > 0 ? "rgba(130, 114, 92, 0.55)" : "rgba(92, 62, 48, 0.42)";
-      ctx.fillRect(wx - 12, 42, 24, H - 84);
-      ctx.strokeStyle = wallRatio > 0 ? "#d9c298" : "#ff6b4a";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(wx - 12, 42, 24, H - 84);
+      rampart(ctx,wx,H,Math.max(0,wallRatio),sim.elapsed,playerIsAttacker?-1:1);
       ctx.font = "700 21px sans-serif";
       ctx.fillStyle = "#f4dfb3";
       ctx.textAlign = "center";
@@ -992,13 +989,14 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     for (const pr of sim.projectiles) {
       const x = pr.x + (pr.tx - pr.x) * pr.p;
-      const y = pr.y + (pr.ty - pr.y) * pr.p - Math.sin(pr.p * Math.PI) * 34;
+      const y = pr.y + (pr.ty - pr.y) * pr.p - 136*pr.p*(1-pr.p);
       ctx.save();
       ctx.strokeStyle = pr.color;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(x - 6, y - 2);
-      ctx.lineTo(x + 6, y + 2);
+      const heading=Math.atan2(pr.ty-pr.y-136*(1-2*pr.p),pr.tx-pr.x);
+      ctx.moveTo(x-Math.cos(heading)*13,y-Math.sin(heading)*13);
+      ctx.lineTo(x,y);
       ctx.stroke();
       ctx.restore();
     }

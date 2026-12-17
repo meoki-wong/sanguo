@@ -14,6 +14,10 @@ export function landscape(positions,edges,redraw) {
     };
     for (const r of state.council?.migrations || []) add(r.from,r.to,"refugees");
     for (const [from,to] of Object.entries(state.supplyLinks || {})) add(from,to,"supply");
+    if(state.council?.tradeRoads){
+      for(const [from,to] of state.council.tradeRoads)add(from,to,"trade");
+      return;
+    }
     const merchants = new Set();
     for (const [a,b,kind] of edges) {
       const source=state.cities[a], dest=state.cities[b];
@@ -39,7 +43,7 @@ export function landscape(positions,edges,redraw) {
     };
     for (const [i,{a,b,type}] of routes.entries()) {
       const length = Math.hypot(b[0]-a[0],b[1]-a[1])/pixel;
-      if (length<57 || overlay==="economy" || (type==="trade" && zoom<1.13 && scale<1)) continue;
+      if (length<57 || (state.lowDetail&&type==="trade") || (type==="trade" && zoom<1.13 && scale<1)) continue;
       const cycle=(t*.057+i*.317+.25)%1;
       const r=.19+.62*(.5-.5*Math.cos(cycle*Math.PI*2));
       const x=a[0]+r*(b[0]-a[0]), y=a[1]+r*(b[1]-a[1]);
@@ -52,6 +56,12 @@ export function landscape(positions,edges,redraw) {
         ctx.fillText(type==="supply"?"辎重":"流民",x,y+15*pixel);
         ctx.restore();
       }
+    }
+    if(zoom>=1.24&&!state.lowDetail&&overlay!=="economy")for(const c of Object.values(state.cities)){
+      if(!state.sieges[c.key]&&!c.recruitment&&!state.council?.operation?.axes.includes(c.key))continue;
+      const [x,y]=positions.get(c.key);
+      const xOff=c.troops>1800?35:29;
+      atlas(x-xOff*pixel,y+pixel*10,c.troopType==="cavalry"?1:0,Math.min(46,xOff+zoom*2),false);
     }
     for(const army of state.armies) {
       if(army.troops<=0)continue;

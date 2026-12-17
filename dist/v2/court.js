@@ -558,6 +558,7 @@ export function appointCourtOffice(state, officeId, officerKey) {
   return next;
 }
 
+import {season,serviceMix} from "./seasons.js";
 export function estimateFactionEconomy(state, factionKey) {
   const fac = state?.factions?.[factionKey];
   if (!fac) {
@@ -586,12 +587,15 @@ export function estimateFactionEconomy(state, factionKey) {
   let totalDev = 0;
   let totalAcademy = 0;
   let orderSum = 0;
-  let garrisonTroops = 0;
+  let garrisonTroops = 0, militia=0, farmGuard=0;
 
   for (const city of Object.values(state.cities || {})) {
     if (city.owner !== factionKey) continue;
     cityCount += 1;
     garrisonTroops += city.troops || 0;
+    const mix=serviceMix(city);
+    militia+=mix.militia;
+    if(!state.sieges[city.key])farmGuard+=mix.farm;
     const b = city.buildings || { farm: 1, market: 1, workshop: 0, academy: 0 };
     const tier = cityTierInfo(city);
     totalDev += tier.totalDev;
@@ -626,14 +630,20 @@ export function estimateFactionEconomy(state, factionKey) {
     if (a.faction === factionKey && a.troops > 0) fieldTroops += a.troops;
   }
 
+  const share=season(state.turn);
+  const trade=state.council&&cityCount?(fac.trade||0)+(fac.trades||0):0;
+  if(state.council){
+    grossTreasury+=trade;
+    grossGrain=Math.floor(grossGrain*share.harvest+farmGuard/600);
+  }
   const rawCorruption = Math.max(0, (cityCount - 8) * 0.018);
   const academyCut = totalAcademy * 0.012;
   const corruptionRate = clamp(rawCorruption - court.corruptionCut - academyCut - refCorruptionCut, 0, 0.35);
   const corruptionLoss = Math.round(grossTreasury * corruptionRate);
 
   const logistics = state.council ? 1.55 + (fac.fatigue || 0) / 40 : 1;
-  const upkeepTreasury = Math.round(((garrisonTroops * 1.9 + fieldTroops * 3.6 * logistics) / 1000) * court.upkeepDiscount);
-  const upkeepGrain = Math.round(((garrisonTroops * 2.1 + fieldTroops * 3.9 * logistics) / 1000) * court.upkeepDiscount);
+  const upkeepTreasury = Math.round((((garrisonTroops-militia*.5) * (state.council?2.5:1.9) + fieldTroops * 3.6 * logistics) / 1000) * court.upkeepDiscount);
+  const upkeepGrain = Math.round(((garrisonTroops * (state.council?2.7:2.1) + fieldTroops * 3.9 * logistics) / 1000) * court.upkeepDiscount);
 
   // County officials and grain transit scale with land held and active theaters. The capital is exempt.
   const districts = state.council ? Math.max(0,cityCount - 1) : 0;
@@ -648,7 +658,7 @@ export function estimateFactionEconomy(state, factionKey) {
 
   return {
     grossTreasury,
-    administration, distribution, spoilage,
+    administration, distribution, spoilage, trade, militia, farmGuard, season:share.name,
     upkeepTreasury,
     corruptionLoss,
     netTreasury,

@@ -36,7 +36,7 @@ export function settleBattles(before, next) {
 
 export function threeMonthCost(state,city,troops) {
   const load = 1.55 + (state.factions[city.owner].fatigue || 0)/40;
-  const money = Math.ceil(troops * (3.6*load-1.9)*3/1000);
-  const grain = Math.ceil(troops * (3.9*load-2.1)*3/1000);
+  const money = Math.ceil(troops * (3.6*load-2.5)*3/1000);
+  const grain = Math.ceil(troops * (3.9*load-2.7)*3/1000);
   return "留守 "+Math.max(0,city.troops-troops)+" 人 · 若在外三月，约增 "+money+" 钱、"+grain+" 粮，另计伤亡抚恤";
 }

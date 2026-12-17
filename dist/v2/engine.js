@@ -2,6 +2,12 @@ import { settleBattles } from "./aftermath.js";
 import { settleHouse } from "./house.js";
 import { musterTarget, recordBorderChanges, remember, reviewStrategies, trust } from "./strategy.js";
 import { recallColumn, columnsAgainst, defensiveFloor, findRelief, threatsTo, withdrawCutColumn } from "./general-staff.js";
+import {gatherBehindLine} from "./general-staff.js";
+import {supervise} from "./regency.js";
+import {settlePacts} from "./compacts.js";
+import {conductWar} from "./expeditions.js";
+import {settleFields,reduceGroups,equip} from "./seasons.js";
+import { commandDefence, warCabinet } from "./defence.js";
 import { runPrefectures } from "./prefectures.js";
 import { settleUnrest } from "./unrest.js";
 import { settlePopulation, closeAccounts } from "./households.js";
@@ -468,6 +474,7 @@ export function dispatchArmy(world, state, { from, to, officer, deputy = null, f
   army.specialtyTag = specTag;
   army.eliteUnit = fromCity.eliteUnit || null;
   army.training = Number.isFinite(fromCity.training) ? fromCity.training : 52;
+  if(next.council)army.training=Math.max(12,army.training-equip(fromCity,resolvedType,amount));
   army.fatigue = 0;
   offObj.armyId = army.id;
   if (depObj) depObj.armyId = army.id;
@@ -1607,6 +1614,8 @@ function resolveSieges(world, state, events) {
 
 function applyMonthlyGovernance(world, state, events, journal) {
   settlePopulation(world, state);
+  settleFields(world,state,events);
+  settlePacts(world,state,events);
   // 1. Update each city's recruitment, wall repair, reserve food & public order
   for (const city of Object.values(state.cities)) {
     const pol = CITY_POLICIES[city.policy || "balanced"] || CITY_POLICIES.balanced;
@@ -1838,8 +1847,9 @@ function planAiDekad(world, state, events) {
     let dispatchedThisTurn = false;
     for (const cryCity of besiegedMine) {
       if (state.armies.some((a) => a.faction === fk && a.targetCity === cryCity.key && a.stance === "reinforce")) continue;
-      const response = state.council && cryCity !== muster ? findRelief(world,state,fk,ownedCities,cryCity) : null;
-      if (state.council && cryCity !== muster && !response) continue;
+      const gather=cryCity===muster;
+      const response = state.council ? (gather?gatherBehindLine(world,state,fk,ownedCities,cryCity):findRelief(world,state,fk,ownedCities,cryCity)) : null;
+      if (state.council && !response) continue;
       const helper = response?.helper ?? ownedCities
         .filter((c) => c.key !== cryCity.key && !state.sieges[c.key] && c.troops >= (cryCity === muster ? 2100 : 1350) && cityByKey(world, c.key).links.includes(cryCity.key)
           && (cryCity !== muster || !cityByKey(world, c.key).links.some(k => isHostileV2(state,fk,state.cities[k].owner))))
@@ -1865,9 +1875,11 @@ function planAiDekad(world, state, events) {
           stance: "reinforce",
           formation: "changshe",
         });
+        relief.homeGuard=Boolean(response);
+        if(response&&!gather){cryCity.reliefAt=state.turn;cryCity.reliefFor=fk;}
         helperOff.armyId = relief.id;
         state.armies.push(relief);
-        if (strategy) strategy.action = cityNameV2(world,helper.key)+"发 "+troops+" 人"+(response?"驰援":"集结于")+cityNameV2(world,cryCity.key);
+        if (strategy) strategy.action = cityNameV2(world,helper.key)+"发 "+troops+" 人"+(gather?"集结于":"驰援")+cityNameV2(world,cryCity.key);
         dispatchedThisTurn = true;
         break;
       }
@@ -1879,7 +1891,7 @@ function planAiDekad(world, state, events) {
     const joint = new Map();
     for (const c of ownedCities) {
       if (state.sieges[c.key] || state.council && columnsAgainst(state,c.key).length) continue;
-      const off = availableOfficersInCity(state, c.key, fk)[0];
+      const off = availableOfficersInCity(state, c.key, fk).sort((a,b)=>b.command-a.command)[0];
       if (!off) continue;
       for (const nbKey of cityByKey(world, c.key).links) {
         const target = state.cities[nbKey];
@@ -1888,7 +1900,7 @@ function planAiDekad(world, state, events) {
         if (state.council && columnsAgainst(state,target.key).some(a=>a.faction!==fk
           && activeTreaty(state,fk,a.faction)?.kind!=="alliance")) continue;
         const keep = state.council ? defensiveFloor(world,state,c,target.key) : expeditionGarrison(state,c);
-        const troops = Math.min(3400, Math.round((c.troops - keep) * .83));
+        const troops = Math.min(strategy?.target===target.key?5900:3400, Math.round((c.troops - keep) * .83));
         if (troops < MIN_DISPATCH_TROOPS) continue;
         const plan = assessExpedition(world, state, { from: c.key, to: target.key, troops, troopType: c.troopType,
           officer: off, formation: pers.formation, initiative: aggMult });
@@ -1946,6 +1958,7 @@ function planAiDekad(world, state, events) {
         siegeStance: order.to.wall > 320 ? "storm" : "surround",
         formation: pers.formation || "heyi",
       });
+      if(state.council)army.training=Math.max(12,(order.from.training||52)-equip(order.from,order.from.troopType,troops));
       army.delayDekads = latest - forecast.dekads;
       order.off.armyId = army.id;
       state.armies.push(army);
@@ -2019,7 +2032,10 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
     planAiDekad(world, next, events);
     planAiPhase2Dekad(world, next);
   }
-  if (!skipCorps) {
+  next=commandDefence(world,next,events,dispatchArmy,skipCorps);
+  if(!skipCorps)next=conductWar(world,next,events,dispatchArmy);
+  const personal=next.council?.mode==="direct";
+  if (!skipCorps && !personal) {
     if (next.council?.policy) {
       for (const corps of orderedFronts(next)) {
         next = fundCouncilWork(next, corps.id, (draft) => runPlayerCorpsDekad(world, draft, events, corps.id), { dispatch: true });
@@ -2368,13 +2384,15 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
         if (c.owner === next.player) c.publicOrder = clamp((c.publicOrder ?? 78) + 4, 0, 100);
       }
     }
+    warCabinet(next,events);
     applyMonthlyGovernance(world, next, events, journal);
     const funded = Boolean(next.council?.policy);
-    if (next.council) runPrefectures(world,next,events,dispatchEmergencyReinforce);
-    next = fundCouncilWork(next, "court", (draft) => runAutoGovernanceMonthly(world, draft, events,
-      { dispatchEmergencyReinforce, resolveCaptive, funded }), { civil: true });
+    next=supervise(world,next,events);
+    if (next.council&&!personal) runPrefectures(world,next,events);
+    if(!personal) next = fundCouncilWork(next, "court", (draft) => runAutoGovernanceMonthly(world, draft, events,
+      { dispatchEmergencyReinforce:next.council?null:dispatchEmergencyReinforce, resolveCaptive, funded }), { civil: true });
     if (!next.council) runRegionalGovernorsMonthly(world,next,events);
-    if (funded && next.autoGovernance?.autoDrill) {
+    if (!personal && funded && next.autoGovernance?.autoDrill) {
       next = fundCouncilWork(next, "drill", draft => trainFrontier(world, draft, events), { coins: 18, grain: 12 });
     }
     processVassalsMonthly(world, next, events);
@@ -2415,9 +2433,14 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
   settleBattles(state, next);
   recordBorderChanges(next, state);
   registerCouncilTransfers(world, state, next, events);
+  if(next.council?.mode==="full")for(const r of Object.values(next.council.transitions))if(!r.signed&&r.finished==null){
+    r.signed=true;
+    r.policy="shared";
+  }
   next = settleCouncilAdministration(world, next, events);
   if (next.council) tickCityRecruitment(world, next, events);
   settleCouncilStory(world, next, events);
+  if(next.council)for(const c of Object.values(next.cities))reduceGroups(c);
   closeAccounts(next, state, journal);
   evaluateCampaignMissions(world, next, events);
   checkOutcome(next);
@@ -2541,7 +2564,7 @@ export function deserializeStateV2(world, raw) {
     || parsed.battleReports?.some(r=>r.aftermath && !Array.isArray(r.aftermath.sides))) throw Error("战局年月、城池或财政记录损坏。");
   if (Object.values(parsed.cities).some(({ recruitment: lot }) => lot && (!parsed.factions[lot.faction]
     || ![lot.amount, lot.cap, lot.training, lot.remaining, lot.orderedAt].every(Number.isSafeInteger)
-    || lot.amount < 1 || lot.amount > lot.cap || lot.training < 0 || lot.training > 100 || lot.remaining < 1 || lot.remaining > 3
+    || lot.amount < 1 || lot.amount > lot.cap || lot.training < 0 || lot.training > 100 || lot.remaining < 1 || lot.remaining > (lot.mode==="household"?4:lot.mode==="farm"?5:3)
     || lot.orderedAt < 0 || lot.orderedAt > parsed.turn))) throw new Error("存档的征募记录无效。");
   if (!validateCouncil(parsed)) throw new Error("存档的全国预算、军报或战后治理资料无效。");
   const restored = ensureV8State(ensurePhase2State(parsed));

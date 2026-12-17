@@ -2,6 +2,14 @@ import { threatsTo, targetValue } from "./general-staff.js";
 import { canAid, payAid } from "./unrest.js";
 import { activeTreaty, cityByKey, clamp, isHostileV2 } from "./constants.js";
 
+const priorities={
+  cao:["中原与淮北","河北"],yuan:["河北","中原与淮北"],wu:["江东","荆襄"],ce:["江东","中原与淮北"],
+  liu:["荆襄","巴蜀"],biao:["荆襄"],ma:["关陇"],shu:["巴蜀","关陇"],wei:["关陇","荆襄"]
+};
+export function theatreBias(fk,target){
+  const index=(priorities[fk]||[]).findIndex(n=>target.region?.includes(n.slice(0,2)));
+  return index<0?0:index===0?680:380;
+}
 export const intentions = { recover: "休养补损", relieve: "驰援解围", muster: "合兵备战", balance: "联合制衡", march: "谋取边郡", trade: "通商修好" };
 
 export function remember(state, who, other, shift, cause) {
@@ -45,6 +53,8 @@ function negotiate(state, fk, leader, strengths, events) {
   fac.treasury -= 16;
   state.factions[partner].treasury += 16;
   state.treaties.push({ sides: [fk,partner], kind: "alliance", expires: state.turn + 27 });
+  state.council.coalitions??={};
+  for(const side of [partner,fk])state.council.coalitions[side]={enemy:leader,until:state.turn+27};
   remember(state, partner, fk, 18, "互为声援");
   remember(state, fk, partner, 12, "共拒强邻");
   events.push({ kind: "diplomacy", faction: fk, turn: state.turn, text: fac.name + "与" + state.factions[partner].name
@@ -75,12 +85,15 @@ export function reviewStrategies(world, state, events) {
     const enemy = fk !== leader && isHostileV2(state,fk,leader)
       && (strength[leader] >= Math.max(size * 1.6,15) || trust(state,fk,leader) <= -24);
     const retain = last && state.turn < last.since + 12;
+    const objective=state.council.coalitions?.[fk];
     const opportunities = [];
     for (const base of here) {
       for (const key of cityByKey(world, base.key).links) {
         const target = state.cities[key];
         if (!target || !isHostileV2(state,fk,target.owner)) continue;
-        const score = targetValue(world,state,base,target) + base.troops - target.troops - target.wall * .6 - trust(state,fk,target.owner) * 20
+        const score = theatreBias(fk,target)+targetValue(world,state,base,target) + base.troops - target.troops - target.wall * .6 - trust(state,fk,target.owner) * 20
+          + (objective?.until>=state.turn&&objective.enemy===target.owner?3800:0)
+          + (strength[target.owner]===1?1300:0) + Math.min(900,(state.factions[target.owner]?.fatigue||0)*15)
           + (enemy && target.owner === leader ? 1300 : 0) + (retain && last.target === key ? 1800 : 0)
           + (aim?.focus === target.owner ? 1100 : 0) + (base.commander ? 280 : 0);
         opportunities.push({ base, target, score });
@@ -116,6 +129,6 @@ export function musterTarget(state, fk) {
   const plan = state.council?.plans?.[fk];
   if (!plan || !["balance","muster","march"].includes(plan.kind)) return null;
   const base = state.cities[plan.base];
-  if (!base || base.owner !== fk || base.troops >= 4800 || state.sieges[plan.base]) return null;
+  if (!base || base.owner !== fk || base.troops >= Math.min(6500,Math.max(2900,(state.cities[plan.target]?.troops||0)*1.9+750)) || state.sieges[plan.base]) return null;
   return base;
 }

@@ -1,3 +1,4 @@
+import {serviceTypes} from "./seasons.js";
 import { availableOfficersInCity, cityByKey, cityNameV2, isHostileV2 } from "./constants.js";
 import { previewCityRecruit, applyCityRecruitment } from "./delegation.js";
 import { CITY_BUILDINGS_V4, buildingUpgradeCost, upgradeCityBuilding } from "./court.js";
@@ -37,27 +38,48 @@ export function defenseNeed(world,state,c,directive) {
 }
 
 // Appointments carry local authority. Campaigns and emergency conscription still require personal orders.
-export function runPrefectures(world, state, events, reinforce) {
+export function runPrefectures(world, state, events) {
   const data = state.council;
   const player = state.player;
   const stock = state.factions[player];
   const towns = Object.values(state.cities).filter(c=>c.owner===player);
   const orders = [];
+  const performance={};
+  for(const [region,gov] of Object.entries(state.governors)){
+    const prior=data.districts?.[region];
+    const seats=towns.filter(c=>c.region===region);
+    if(!seats.length)continue;
+    performance[region]={officer:gov.officer,turn:state.turn,coins:0,grain:0,
+      projects:0,handled:0,delayed:0,towns:seats.length,
+      change:prior?seats.length-prior.towns:0,order:Math.round(seats.reduce((n,c)=>n+c.publicOrder,0)/seats.length)};
+  }
+  data.districts=performance;
   data.officeReports = orders;
   const note = (city, official, detail, done=false) => {
     const text = official + " · " + cityNameV2(world,city.key) + " · " + detail;
     orders.push({ city:city.key, turn:state.turn, text, done });
+    const line=performance[city.region];
+    if(line){
+      if(done)line.handled++;
+      else if(!detail.includes("暂无"))line.delayed++;
+    }
     if (done) events.push({ kind:"cabinet-work", turn:state.turn, faction:player, city:city.key, text });
   };
   const spend = (kind,gov,work,civil=false) => {
+    const line=gov&&performance[Object.keys(state.governors).find(r=>state.governors[r]===gov)];
     const floor = gov?.budgetReserve ?? (data.policy ? 0 : 60);
+    const coins=Math.min(Math.max(0,stock.treasury-floor),Math.max(0,(gov?.spendingCap??Infinity)-(line?.coins||0)));
+    const before=[stock.treasury,stock.grain];
     if (!data.policy) {
-      const reserve = Math.min(stock.treasury,floor);
+      const reserve = stock.treasury-coins;
       stock.treasury -= reserve;
       try { work(state); } finally { stock.treasury += reserve; }
-      return;
+    }else fundCouncilWork(state,kind,work,{ civil, coins });
+    if(line){
+      line.coins+=Math.max(0,before[0]-stock.treasury);
+      line.grain+=Math.max(0,before[1]-stock.grain);
+      if(kind==="governors"&&stock.treasury<before[0])line.projects++;
     }
-    fundCouncilWork(state,kind,work,{ civil, coins:Math.max(0,stock.treasury-floor) });
   };
   const regions = [];
   for (const [region,gov] of Object.entries(state.governors)) {
@@ -86,17 +108,6 @@ export function runPrefectures(world, state, events, reinforce) {
         note(c,name,"补任"+next.name+"为"+(job==="governor"?"太守":"守将"),true);
       }
     }
-    const siege = seats.find(c=>state.sieges[c.key] && !state.armies.some(a=>a.faction===player && a.stance==="reinforce" && a.targetCity===c.key));
-    if (siege && reinforce) spend("provincialAid",gov,draft=>{
-      try {
-        const moved = reinforce(world,draft,siege.key,region);
-        // Keep the current account and town references used by the remaining orders.
-        for (const c of seats) Object.assign(c,moved.cities[c.key]);
-        Object.assign(stock,moved.factions[player]);
-        for (const key of ["officers","armies","nextArmySeq"]) draft[key]=moved[key];
-        note(siege,name,"已从州内派出援军",true);
-      } catch (error) { note(siege,name,"援军暂缓 · "+error.message); }
-    });
   }
   const urgent = towns.filter(c=>(c.unrest||0)>=30 || c.publicOrder<50)
     .sort((a,b)=>(b.unrest||0)-(a.unrest||0)||a.publicOrder-b.publicOrder);
@@ -120,6 +131,11 @@ export function runPrefectures(world, state, events, reinforce) {
     const office = recruitmentOffice(state,c);
     if (!office) continue;
     const need = defenseNeed(world,state,c,office.directive);
+    const op=data.operation;
+    if(op?.phase==="备战"&&op.axes.includes(c.key)) {
+      need.goal=Math.max(need.goal,Math.ceil(state.cities[op.city].troops*1.7+650));
+      need.priority+=5000;
+    }
     if (c.troops < need.goal) candidates.push({c,office,...need});
   }
   for (const {c,office,goal} of candidates.sort((a,b)=>b.priority-a.priority)) {
@@ -128,15 +144,16 @@ export function runPrefectures(world, state, events, reinforce) {
     if (c.publicOrder<60 || c.unrest>=30) { note(c,name,"治安不足 60 或民怨达 30，先安民"); continue; }
     if (c.recruitment) { note(c,name,"编练中，尚需 "+c.recruitment.remaining+" 旬"); continue; }
     const floor = office.governor?.budgetReserve ?? (data.policy ? 0 : 60);
-    if (stock.treasury-22 < floor) { note(c,name,"征募暂缓 · 须留备 "+floor+" 钱"); continue; }
+    const type=serviceTypes[data.service]||serviceTypes.regular;
+    if (stock.treasury-(type.goldCost||22) < floor) { note(c,name,"征募暂缓 · 须留备 "+floor+" 钱"); continue; }
     spend("levies",office.governor,draft=>{
       const lot = previewCityRecruit(draft,c.key);
       if (!lot.ok) {
-        note(c,name,"征募暂缓 · "+(stock.treasury<22 || stock.grain<16 ? "可拨 "+stock.treasury+" 钱 "+stock.grain+" 粮，需 22 钱 16 粮" : lot.reason));
+        note(c,name,"征募暂缓 · "+(stock.treasury<lot.goldCost || stock.grain<lot.grainCost ? "可拨 "+stock.treasury+" 钱 "+stock.grain+" 粮，需 "+lot.goldCost+" 钱 "+lot.grainCost+" 粮" : lot.reason));
         return;
       }
       applyCityRecruitment(draft,c,lot);
-      note(c,name,"防务目标 "+goal+"，征 "+lot.amount+" 人，三旬编练 · 22 钱 16 粮",true);
+      note(c,name,"防务目标 "+goal+"，征 "+lot.amount+" 人，"+(lot.dekads===3?"三":lot.dekads)+"旬编练 · "+lot.goldCost+" 钱 "+lot.grainCost+" 粮",true);
     });
   }
   for (const {seats,gov,name} of regions) {

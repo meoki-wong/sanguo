@@ -19,6 +19,8 @@ export function productivity(city) {
 export function changeLaw(state, law) {
   if (!Object.hasOwn(civilLaws, law) || !state.council || state.outcome !== "ongoing") throw Error("当前无法更改赋役。");
   const next = structuredClone(state);
+  delete next.council.emergencyLaw;
+  next.council.lawLock=next.turn+9;
   next.factions[next.player].law = law;
   return next;
 }
@@ -104,6 +106,7 @@ export function closeAccounts(state, previous, journal) {
   const e = journal.economy;
   if (!e) return;
   const line = { turn: state.turn, start, grainStart: opening.grain, money, grain,
+    trade:e.trade||0, season:e.season, deaths:state.factions[state.player].losses||0,
     taxes: e.grossTreasury, harvest: e.grossGrain, administration:e.administration, distribution:e.distribution, spoilage:e.spoilage, waste: e.corruptionLoss, wages: e.upkeepTreasury,
     rations: e.upkeepGrain, orders: data.month?.coins || 0, transport: data.month?.grain || 0 };
   line.other = money - start - e.netTreasury + line.orders;

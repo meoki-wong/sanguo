@@ -1,3 +1,5 @@
+import {dilemma,settleDilemma,assessment} from "./annals.js";
+import { imperialDesk } from "./imperial-ui.js";
 import { allowancePanel } from "./allowance.js";
 import { installAssignments, recommendAssignments } from "./assignments.js";
 import { proceedings } from "./proceedings.js";
@@ -60,9 +62,10 @@ export function createCouncilDesk(world, api) {
   let comparison;
   const pages = proceedings(world,{ content, desc:(text)=>desc(text), group, card, button, mutate, select:(name)=>select(name), api, leave, node });
   const routesLabel = { chapter:"郡国立业", security: "江夏立足", conquest: "拓土立制", reunite: "重整疆土", handover: "交班守成" };
-  const select = (name) => { pages.reset(); tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
+  const select = (name,city) => { if(city)focusCity=city; pages.reset(); tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
   const desc = (text) => node("p", text, "national-copy");
 
+  const imperial=imperialDesk(world,{content,desc,group,card,button,mutate,select,api,leave,node,rerender:render});
   function mutate(action, status, then) {
     try {
       const next = action(api.getState());
@@ -81,6 +84,7 @@ export function createCouncilDesk(world, api) {
       dialog.showModal();
     }
     focusCity = city;
+    imperial.reset(city);
     select(pane);
   }
 
@@ -210,6 +214,7 @@ export function createCouncilDesk(world, api) {
     const controls = content.querySelector('[data-national="budget-apply"]').parentElement;
     controls.classList.add("budget-actions");
     content.append(controls);
+    content.append(imperial.armyLaw(state));
     if (comparison) {
       const preview = card("三旬对照", desc("现行 · " + comparison[0]), desc("新案 · " + comparison[1]),
       desc("按当前局势和规则对手推演。新情报、外交变动或模型决策会影响实际结果。"));
@@ -254,6 +259,9 @@ export function createCouncilDesk(world, api) {
   function fronts(state) {
     const ledger = state.council.month;
     const rows = orderedFronts(state);
+    const dispatch=state.council.defence;
+    if(dispatch?.lines.length)content.append(card("防线军报 · "+formatCalendar(state.year,dispatch.turn).short,
+      ...dispatch.lines.map(x=>desc(x.text))));
     const jobs = recommendAssignments(state);
     if (jobs.length) content.append(card("就地分任州牧与都督",
       desc("保留原有任命。州牧补官、赈济、营建、练兵、州内驰援，按征募授权补防。都督只守备，征兵与进攻须另授。"),
@@ -263,7 +271,7 @@ export function createCouncilDesk(world, api) {
         mutate(s=>installAssignments(world,s),"任命已生效。") : select("policy"),"primary")));
     const reports=state.council.officeReports || [];
     const lines = Object.entries(ledger?.lines || {}).filter(([,l])=>l.coins || l.grain);
-    const names={levies:"官员征募",regionalDrill:"州牧操练",governors:"地方营建",court:"中枢理政",relief:"地方赈济",
+    const names={royal:"丞相赏赐",campaign:"战役",reliefArmy:"统筹驰援",levies:"官员征募",regionalDrill:"州牧操练",governors:"地方营建",court:"中枢理政",relief:"地方赈济",
       recovery:"新郡接管",reserve:"城粮预储",drill:"边军操练",logistics:"粮道",field:"行军续粮",provincialAid:"州内驰援",muster:"边境补防"};
     content.append(card("州郡履职 · 最近月结",
       desc("州牧统筹辖区，优先安民与补防。国库留存和州牧留备取较高值。官员征募、操练不占民政钱。"),
@@ -283,6 +291,25 @@ export function createCouncilDesk(world, api) {
         return control;
       }), button("定位", "front-map", () => leave(api.locate, entry.targetCity || entry.cities[0])))));
     }
+    const offices=Object.entries(state.governors).map(([region,gov])=>{
+      const record=state.council.districts?.[region],name=state.officers[gov.officer]?.name;
+      if(!name)return null;
+      const cap=node("select");cap.setAttribute("aria-label",region+"州牧月额");
+      for(const [amount,title] of [["","随全国预算"],["0","暂停地方用钱"],["22","每月 22 钱"],["44","每月 44 钱"],["88","每月 88 钱"]])
+        cap.append(new Option(title,amount));
+      cap.value=gov.spendingCap??"";
+      cap.onchange=()=>mutate(x=>{
+        const next=structuredClone(x);
+        if(cap.value==="")delete next.governors[region].spendingCap;
+        else next.governors[region].spendingCap=Number(cap.value);
+        return next;
+      },"州牧用钱上限已更改。");
+      return card(region+" · "+name,
+        ...(record?.officer===gov.officer?[desc("上次月结　治安 "+record.order+"　辖 "+record.towns+" 城　办妥 "+record.handled+" 项　暂缓 "+record.delayed+" 项"),
+          desc("州牧实拨 "+record.coins+" 钱 "+record.grain+" 粮，开工 "+record.projects+" 项。")]:[]),
+        labeled("州牧月额",cap));
+    }).filter(Boolean);
+    if(offices.length)content.append(card("地方考绩与限额",desc("在全国额度内限制州牧月结用钱。中枢、军团与已签接管协议单独记账。"),...offices));
     content.append(card("全国拨付", desc(ledger ? "本月实拨 " + ledger.coins + " 钱 / " + ledger.grain + " 粮，民政使用 " + ledger.civil
       + " 钱，委任征募 " + ledger.recruits + " 人、调度 " + ledger.columns + " 支。"
       : "本月尚无拨付，编组军团后可调整战区优先级。"), group(button("编组军团与州牧", "corps", () => leave(api.fronts)),
@@ -293,6 +320,11 @@ export function createCouncilDesk(world, api) {
     const data = state.council;
     const law = data.rule;
     const victory = data.victories.at(-1);
+    const verdict=assessment(state);
+    content.append(card("治世评议 · "+verdict.theme,
+      desc(verdict.scores.map(([title,n])=>title+" "+n).join("　")+"　疆域净增 "+verdict.gain+" 城"),
+      desc("民生取治安与生产力均值，安定根据疲惫与动荡郡县计算，守土以开局辖城为准。")));
+    if(data.annal)content.append(card(data.annal.name,desc(cityNameV2(world,data.annal.city)+" · "+data.annal.choice)));
     if (data.conclusion && victory?.cities) {
       const fates = {alliance:"盟书犹在，三度运粮皆如期而至。江东借出的将士，如今也守在江夏城头。",
         defense:"堤防七段连成一线。青壮卸下土筐，城下的集市又开了起来。",
@@ -341,7 +373,7 @@ export function createCouncilDesk(world, api) {
     callout.textContent = urgent ? "待决 " + urgent : choosingRoute ? "江夏 · 择定方略" : !state.council.policy ? "制定国策与委任" : councilPresets[state.council.policy.objective].label + " · 国策";
     callout.onclick = () => { api.pause(); open(urgent ? "pending" : choosingRoute || state.council.policy ? "brief" : "policy"); };
     if (!dialog.open) return;
-    tabs.replaceChildren(...Object.entries({ brief: "国势", policy: "方略", pending: "待决", fronts: "战区", people:"民生", house:"群臣", rivals:"诸侯", journal: "纪事", model: "模型" })
+    tabs.replaceChildren(...Object.entries({ brief:"国势",memorial:"奏议",policy:"方略",pending:"待决",campaign:"战役",fronts:"战区", people:"民生",house:"群臣",rivals:"诸侯",embassies:"盟约",journal:"纪事",model:"模型" })
       .map(([key, label]) => {
         const control = button(label, "tab-" + key, () => select(key), "quiet");
         control.setAttribute("aria-current", tab === key ? "page" : "false");
@@ -354,7 +386,14 @@ export function createCouncilDesk(world, api) {
       const names = { model: "模型拟令", rules: "规则拟令", fallback: "模型异常，由规则接手" };
       if (sources.length) content.append(card("本月决策来源", ...sources.map(([key, aim]) => desc((state.factions[key]?.name ?? key) + " · " + names[aim.source]))));
     }
-    else ({ brief, policy, pending, fronts, journal, ...pages })[tab](state,focusCity);
+    else ({ brief, policy, pending, fronts, journal, ...pages, ...imperial })[tab](state,focusCity);
+    if(tab==="people")content.append(imperial.economy(state));
+    if(tab==="memorial"||tab==="journal"){
+      const item=dilemma(world,state);
+      if(item)content.append(card(state.year+" · "+item.name,desc(cityNameV2(world,item.town.key)+"来报。"+item.story),
+        group(...item.choices.map((txt,i)=>button(txt,"annal-"+i,()=>mutate(s=>settleDilemma(world,s,i),"诏令已颁，见纪事。"))))));
+    }
+    dialog.dataset.page=tab;
   }
 
   dialog.querySelector("[data-national-close]").onclick = () => dialog.close();

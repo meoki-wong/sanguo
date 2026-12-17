@@ -1,0 +1,85 @@
+#v2-stage .v2-city-pin[data-city], #v2-stage .v2-city-badge {pointer-events:none}
+#v2-stage .city-hit {position:absolute;top:50%;left:50%;width:36px;height:36px;transform:translate(-50%,-50%);pointer-events:auto;border-radius:50%;cursor:pointer}
+#v2-stage .v2-city-label:not([hidden]){pointer-events:auto}
+#v2-stage .v2-mission-strip {top:62px;right:14px}
+@media(max-width:780px) {
+  #v2-stage .v2-mission-strip,#v2-stage .v2-alert-strip {top:55px;right:10px}
+  #v2-stage .v2-pending-dock{top:100px}
+}
+@media(max-height:520px){
+  #v2-stage .v2-pending-dock{top:53px}
+  #v2-stage .v2-alert-strip{left:8px;right:auto;max-width:46%}
+}
+.personal-vault {border:1px solid #947b4a83;padding:.65rem .85rem;background:#0f201f}
+.personal-vault summary {cursor:pointer;color:#ecd49b}
+.personal-vault p{font-size:.86rem;color:#d8d6c0;line-height:1.6}
+.personal-vault label{display:grid;grid-template-columns:5rem minmax(0,1fr);align-items:center;margin:.55rem 0;font-size:.9rem}
+.personal-vault input{min-width:0;color:#fff7e5;background:#172b2b;border:1px solid #615942;padding:10px}
+.personal-vault [hidden]{display:none!important}
+#national-dialog .national-body .imperial-march-actions{position:sticky;bottom:0;z-index:1;background:#152622;padding-block:8px}
+ /* The desk uses the same safe area as the map. Reports remain inside the drawer. */
+#imperial-tools {
+  display:flex; position:absolute; top:14px; right:14px; z-index:9;
+  background:linear-gradient(150deg,#213935f5,#0b1a1af2); color:var(--ink);
+  border:1px solid #c9ab72; border-radius:5px; overflow:hidden;
+  box-shadow:0 3px 14px #17211f33;
+}
+#imperial-tools button { min-height:38px; padding:0 16px; border:0; background:none; color:#ffe6b3; letter-spacing:.09em; font:600 .9rem serif; }
+#imperial-tools button+button {border-left:1px solid #c9ab7266}
+#imperial-tools button:hover, .cmd-orders button:hover { background:#bea06530; }
+body[data-immersive=true] #imperial-tools {display:none}
+.cmd-orders,.city-imperial {display:grid; grid-template-columns:1.2fr 1fr 1fr; padding:.46rem .8rem; gap:6px; background:#0b1b1c; border-block:1px solid #e8cb803d}
+.city-imperial {grid-template-columns:1fr 1fr;padding:.5rem 0;background:none;border:none}
+.cmd-orders .v2-btn:first-child {color:#f9d391;border-color:#b29156aa;background:#af81441f}
+#national-dialog nav.national-tabs {grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px}
+#national-dialog .national-tabs button {min-height:33px;font-size:14px;}
+#national-dialog .national-tabs button[aria-current=page] {background:linear-gradient(180deg,#edd69f,#c9a362); color:#291d0c; border-color:#ffe1a7}
+#national-dialog .national-body {grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content; scrollbar-width:thin}
+.imperial-heading {
+  padding:14px 18px; border:1px solid #b5995d82; border-radius:5px; min-height:114px;
+  background:linear-gradient(98deg,#071918f7,#192422c7 50%,#192a2425),url("../assets/mandate.webp") 64% 41% / cover;
+}
+.imperial-heading.expedition {background-image:linear-gradient(100deg,#081a19fa,#171d18df 58%,transparent),url("../assets/autumn-field.webp")}
+.imperial-heading.diplomatic {background-image:linear-gradient(100deg,#081a19fa,#15201de8 58%,#17252075),url("../assets/campaign-terrain.webp")}
+.imperial-heading h3{font:700 1.6rem 'STKaiti','KaiTi','Songti SC',serif;letter-spacing:.12em;margin:5px 0;color:#fff0ce}
+.imperial-heading small{color:#ecc583;font-size:.76rem}
+.imperial-heading p {margin:0;max-width:72%;color:#f4eddb;}
+.court-letter {position:relative;background:linear-gradient(115deg,#293934,#152523); padding:1rem; border-left:3px double #caab71}
+.court-author {display:flex;align-items:center;gap:10px;color:#e1cdab;font-family:serif}
+.court-author strong{margin-left:auto;font-size:.82rem;border:1px solid #cc9266;color:#f3b58a;padding:3px 6px;border-radius:2px}
+.court-author i,.court-author img {width:34px;height:38px; object-fit:cover;border:1px solid #ab8b56;border-radius:3px;background:#802d21;color:#ffefc9;font:600 21px/36px "STKaiti",serif;text-align:center}
+.court-option {display:grid; grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:12px;font-size:.88rem; color:#e5cc98}
+.court-option select {width:100%;min-width:0;min-height:40px}
+.harvest-bars {display:flex;align-items:end;color:#beb999;text-align:center;gap:5px;font-size:12px}
+.harvest-bars span {flex:1}
+.harvest-bars span:before {content:"";display:block;height:var(--share);background:linear-gradient(#acca9e,#577e6a);border-radius:2px 2px 0 0;margin-bottom:4px}
+.harvest-bars span.now {color:#ffde84}
+.harvest-bars span.now:before {background:linear-gradient(#ffde84,#ac7643)}
+@media(min-width:940px){
+  #national-dialog {width:min(56rem,94vw);max-height:min(90dvh,850px);}
+  #national-dialog .national-shell {grid-template-columns:106px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;max-height:min(90dvh,850px);height:min(90dvh,790px);padding:14px;gap:12px}
+  #national-dialog .national-shell>header {grid-column:1/-1}
+  #national-dialog nav.national-tabs {grid-row:2/4;grid-template-columns:1fr;grid-template-rows:repeat(12,minmax(0,1fr));}
+  #national-dialog .national-tabs button {min-height:0;letter-spacing:.25em;font-size:.96rem;padding:0}
+  #national-dialog .national-body {grid-column:2;grid-row:2;padding-right:2px;gap:12px}
+  #national-dialog .national-status {grid-column:2}
+  #national-dialog .national-card {padding:16px;gap:12px}
+  #national-dialog .national-copy {font-size:.93rem;line-height:1.65}
+  #national-dialog .national-row {gap:9px}
+}
+@media(max-width:780px){
+  #imperial-tools {top:10px;right:10px}
+  #imperial-tools button {padding:0 11px;font-size:.83rem}
+  #national-map-note {max-width:calc(100% - 146px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+  #national-dialog .national-tabs button {min-height:38px;font-size:.85rem}
+  #national-dialog .national-row .v2-btn {min-height:40px}
+  .imperial-heading {padding:11px 13px;min-height:104px}
+  .imperial-heading h3 {font-size:1.42rem}
+  .imperial-heading p {font-size:.8rem;max-width:94%}
+  .court-letter {padding:.8rem}
+}
+@media(max-height:520px){
+  #national-dialog .national-shell{gap:4px;padding:5px}
+  #national-dialog .national-tabs button {min-height:26px;padding-block:1px}
+  #national-dialog .national-shell>header h2{font-size:1rem}
+}

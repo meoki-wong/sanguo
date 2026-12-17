@@ -404,6 +404,17 @@ export function secede(world, state, city, events, cause = "occupation") {
     state.corps = state.corps.filter(c=>c.cities.length);
     state.council.crisis = { turn: state.turn, city, floor: held(state).length, resolved: null };
   }
+  // The shock travels to neighbours. Each town still receives a warning and its full grace period.
+  for(const k of cityByKey(world,city).links){
+    const c=state.cities[k];
+    if(c.owner!==former)continue;
+    c.unrest=Math.min(100,(c.unrest||0)+(cause==="popular"?18:9));
+    const head=state.officers[c.governor||c.commander];
+    if(cause==="minister" && head&&head.faction===former&&(head.patron===leader?.key&&head.patron||head.loyalty<55)){
+      head.loyalty=Math.max(0,head.loyalty-10);
+      head.grievance="邻郡邀约自立";
+    }
+  }
   state.council.factions[key] = { city, at: state.turn, cause, former };
   delete state.council.transitions[city];
   const text = name + (cause === "popular" ? "因民怨积重起兵" : cause === "minister" ? "因主官离心自立" : "因接管失信起兵")
@@ -580,6 +591,21 @@ export function validateCouncil(state) {
   const faction = (key) => has(state.factions, key);
   const date = (turn) => integer(turn, row.opened, state.turn);
   const clearOrDate = (turn) => turn === null || date(turn);
+  if(Object.values(state.governors||{}).some(g=>!plain(g)||g.spendingCap!=null&&!integer(g.spendingCap,0,999)))return false;
+  if (row.mode!=null&&!["direct","limited","full"].includes(row.mode)
+    || row.service!=null&&!["regular","levy","farm","household"].includes(row.service))return false;
+  const validWar=o=>plain(o)&&city(o.city)&&city(o.first)&&faction(o.enemy)&&date(o.start)&&
+    ["cautious","concert","raid"].includes(o.style)&&["city","realm"].includes(o.scope)
+    && Array.isArray(o.axes)&&o.axes.length<=2&&o.axes.every(city)&&Array.isArray(o.captured)&&o.captured.every(city)
+    && integer(o.grain,0,1e9)&&integer(o.mobilized,0,1e9)&&typeof o.phase==="string"
+    && Array.isArray(o.log)&&o.log.length<=12&&o.log.every(e=>plain(e)&&date(e.turn)&&typeof e.text==="string");
+  if(row.annal!=null&&(!plain(row.annal)||!date(row.annal.turn)||!city(row.annal.city)||typeof row.annal.name!=="string"||typeof row.annal.choice!=="string"))return false;
+  if(row.operation!=null&&!validWar(row.operation)||row.wars!=null&&(!Array.isArray(row.wars)||row.wars.length>5||!row.wars.every(validWar)))return false;
+  if(row.compacts!=null&&(!Array.isArray(row.compacts)||row.compacts.some(r=>!plain(r)||!faction(r.other)
+    ||!["kin","trade","league","support","pledge","cede"].includes(r.type)||!integer(r.until,0,1e9)
+    ||r.officers!=null&&(!Array.isArray(r.officers)||r.officers.some(k=>!has(state.officers,k))))))return false;
+  if(row.defence!=null&&(!date(row.defence.turn)||!Array.isArray(row.defence.lines)||row.defence.lines.some(l=>!city(l?.city)||typeof l.text!=="string")))return false;
+  if(row.tradeRoads!=null&&(!Array.isArray(row.tradeRoads)||row.tradeRoads.length>44||row.tradeRoads.some(r=>!Array.isArray(r)||!city(r[0])||!city(r[1]))))return false;
   if (row.officialLevy != null && typeof row.officialLevy !== "boolean") return false;
   if (row.officeReports != null && (!Array.isArray(row.officeReports) || row.officeReports.length>400
     || row.officeReports.some(r=>!r || !city(r.city) || !date(r.turn) || typeof r.done!=="boolean" || typeof r.text!=="string" || r.text.length>500))) return false;

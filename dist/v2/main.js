@@ -223,7 +223,7 @@ async function boot() {
   });
   councilDesk = createCouncilDesk(world, {
     getState: () => state,
-    commit(next) { setState(next); ui.renderAll(); },
+    commit(next) { setState(next); ui.renderAll(); sound?.play?.("seal-order"); },
     advance: () => manualTurn(),
     async month() {
       if (turnInProgress) return;
@@ -240,6 +240,7 @@ async function boot() {
     },
     pause: stopFlow,
     locate: (key) => { if (key) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
+    foreign: () => ui.openCourtDialog("diplomacy"),
     offices: () => ui.openCourtDialog("offices"),
     fronts: () => ui.openCourtDialog("delegation"),
     cabinet: () => ui.openCabinetDialog(),
@@ -296,7 +297,7 @@ async function boot() {
           e.kind === "capture"
           && e.participants?.includes(state.player)
           && e.faction !== state.player
-        )) ?? evs.find(({ kind }) => ["civil-warning", "council-discontent", "council-secession", "council-aid-default", "council-provisions-held","court-warning","court-defection","council-secured"].includes(kind));
+        )) ?? evs.find(({ kind }) => ["civil-warning", "council-discontent", "council-secession", "council-aid-default", "council-provisions-held","court-warning","court-defection","council-secured","campaign-finish"].includes(kind));
       }
       if (hotEv) {
         stopFlow(`⚠️ 紧急军情：${hotEv.text}`);
@@ -339,7 +340,7 @@ async function boot() {
     const hasCapture = evs.some((e) => e.kind === "capture");
     const hasTrap = evs.some((e) => e.kind === "trap");
     const hasBattle = evs.some((e) => e.kind === "field_battle" || e.kind === "siege_tick" || e.kind === "siege_start" || e.kind === "battle_art" || e.kind === "duel");
-    sound?.play?.(hasCapture ? "capture" : hasTrap ? "fire" : hasBattle ? "siege" : "turn");
+    sound?.play?.(evs.some(x=>x.kind==="campaign-finish"&&x.text.includes("功成"))?"victory":evs.some(x=>x.kind==="dispatch"&&x.faction===state.player)?"departure":hasCapture ? "capture" : hasTrap ? "fire" : hasBattle ? "siege" : "turn");
 
     const epicEv = evs.find((e) => (
       ["capture", "vassal"].includes(e.kind)
@@ -365,6 +366,7 @@ async function boot() {
     return stepOneDekad();
   }
   $("advance-dekad")?.addEventListener("click", manualTurn);
+  for(const btn of document.querySelectorAll("[data-desk]"))btn.onclick=()=>{stopFlow();councilDesk.open(btn.dataset.desk);};
   $("open-national")?.addEventListener("click", () => { stopFlow(); councilDesk.open(); });
 
   $("toggle-flow")?.addEventListener("click", () => {

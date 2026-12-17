@@ -68,7 +68,7 @@ export function mountEntrance(world,api) {
       }),button("载入战局","entry-restore",restore));
     const opts = el("div","entry-options");
     opts.append(button("游戏指南","entry-help",()=>help(0)),button("声音与设置","entry-settings",settings));
-    col.append(word,el("p","entry-tag","定国策　·　任贤能　·　争天下"),nav,opts);
+    col.append(word,el("p","entry-tag","帝 国 与 权 谋　·　定国策　任贤能"),nav,opts);
     root.replaceChildren(col);
   }
 
@@ -169,7 +169,7 @@ export function mountEntrance(world,api) {
 
   const pages = [
     ["择主与立足","先选剧本，再点地图上的疆域。初次游玩可选江夏序章，刘备只有一城。借吴兵须按时交粮，独守要留劳力修堤，议和则须安置百姓。"],
-    ["授职与预算","进入国策，选方略并预演。内政、招贤、救援与操练可分别委任。储备线以下的钱粮不拨给部下。夺路拓境仍须你在军团中授权进攻。"],
+    ["授职与预算","点地图上方的奏议，选有限委任或全权委任，按荐任官。打开国策的方略可调预算和兵役。点敌城的经略此地，可交军府集结与出兵。全权委任可代办新城接管。"],
     ["旬与月","推进一旬是十天。每三旬结算，在国策的民生页核对收入和开销。军费过重可让余兵还乡，百姓流散时减赋。连续推演可随时暂停。"],
     ["读图与出兵","双指缩放或使用加减键。点城池查守备，点军旗改道，开工事或粮道图层点选通路。关键战役可亲临，也可交给将领。"],
     ["人心与结局","诸侯会记住失约，重臣久失人心可能带城独立。留意待决急报。达成章节条件后，在国策的纪事页结卷或继续。换设备前先导出战局。"]

@@ -1,3 +1,4 @@
+import {character,decree} from "./regency.js";
 import { canAid, grievance, relieveTown } from "./unrest.js";
 import { nationalCensus, changeLaw, civilLaws, resettleVeterans } from "./households.js";
 import { intentions, trust } from "./strategy.js";
@@ -151,6 +152,7 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
     chooser.value=o.key;
     chooser.onchange=()=>{minister=chooser.value;confirmation=null;content.replaceChildren();house(state)};
     const {peers,side,weight,posts,town}=constituency(state,o);
+    const profile=character(state,o);
     const recall=button(confirmation===o.key?"确认免职并撤销所领军团":"收回职权","recall",()=>{
       if(confirmation!==o.key){confirmation=o.key;content.replaceChildren();house(state);return}
       mutate(s=>handleMinister(s,o.key,"recall"),"职权已收回。",reset);
@@ -163,6 +165,15 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
       group(button("褒奖 · 18 钱","honour",()=>{minister=o.key;mutate(s=>handleMinister(s,o.key,"honour"),"已颁褒奖。")}),recall),
       desc("褒奖提高本人忠诚 18、在朝亲族 4。异派功高者可能不满。免职使其失去职权和所领军团，忠诚降低 9。"),
       group(button("任免百官","appointments",()=>leave(api.offices)),button("指定继任者","inherit",()=>select("journal")))));
+    content.append(card("察人 · "+o.name+"　"+(["未封","关内侯","列侯"][o.rankGrant||0]),
+      desc("野心 "+profile.ambition+"　忠义 "+profile.honor+"　贪欲 "+profile.greed+"　胆略 "+profile.bold+"　信任 "+profile.trust),
+      desc("门生 "+(o.followers||0)+"　账目亏空 "+(o.diverted||0)+" 钱　不睦 "+(state.officers[o.rival]?.name||"无")+"　依附 "+(state.officers[o.patron]?.name||"无")),
+      group(...Object.entries({patent:"封侯 · 32 钱",audit:"查账 · 12 钱",mediate:"召见 · 15 钱",rotate:"免职外调"}).map(([k,text])=>
+        button(confirmation===k?"确认免职并外调":text,"court-"+k,()=>{
+          if(k==="rotate"&&confirmation!==k){confirmation=k;content.replaceChildren();house(state);return;}
+          mutate(x=>decree(x,o.key,k),"已降诏令。",()=>{minister=o.key;confirmation=null;});
+        }))),
+      desc("封侯增忠 16、权望 10，可能招致异派不满。查账可追缴侵占款项，错疑会降忠。外调收回职权与军团，清除门生。")));
   }
   return { people, rivals, house, goals, reset, unrest };
 }

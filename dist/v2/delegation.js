@@ -107,12 +107,15 @@ function relocateIdleOfficer(state, officerKey, destCityKey, { makeCommanderIfEm
 /**
  * 预览征募的数量、耗费和编练期限，委任使用同一套规则。
  */
+import {serviceTypes,equip,reduceGroups} from "./seasons.js";
 export function previewCityRecruit(state, cityKey, actorFaction = state?.player, { mode = "regular" } = {}) {
-  const mSpec = RECRUIT_MODES_V8[mode] || RECRUIT_MODES_V8.regular;
+  if (actorFaction===state?.player && mode==="regular" && state?.council?.funding) mode=state.council.service||"regular";
+  const alt=state?.council && Object.hasOwn(serviceTypes,mode) && serviceTypes[mode].time;
+  const mSpec = alt?{...serviceTypes[mode],id:mode,name:serviceTypes[mode].label}:RECRUIT_MODES_V8[mode] || RECRUIT_MODES_V8.regular;
   const city = state?.cities?.[cityKey];
   const campaign = Boolean(state?.council);
   const emergency = mSpec.id === "emergency";
-  const dekads = campaign ? (emergency ? 1 : 3) : 0;
+  const dekads = campaign ? (emergency ? 1 : alt||3) : 0;
   const goldCost = campaign && emergency ? 25 : mSpec.goldCost;
   const grainCost = campaign && emergency ? 21 : mSpec.grainCost;
   const orderDrop = campaign && emergency ? 14 : mSpec.orderDrop;
@@ -181,7 +184,8 @@ export function applyCityRecruitment(state, city, prev) {
   city.manpower = Math.max(0, (city.manpower ?? prev.manpower) - prev.amount);
   city.publicOrder = clamp((city.publicOrder ?? 78) - prev.orderDrop, 0, 100);
   if (prev.dekads > 0) {
-    city.recruitment = { faction: city.owner, amount: prev.amount, training: prev.recruitTraining, cap: prev.cap, orderedAt: state.turn, remaining: prev.dekads };
+    if(prev.mode==="levy") city.unrest=Math.min(100,(city.unrest||0)+8);
+    city.recruitment = { mode:prev.mode, faction: city.owner, amount: prev.amount, training: prev.recruitTraining, cap: prev.cap, orderedAt: state.turn, remaining: prev.dekads };
     if (prev.mode === "emergency") city.emergencyRecruitAt = state.turn;
   } else {
     city.training = prev.newTraining;
@@ -204,9 +208,15 @@ export function tickCityRecruitment(world, state, events) {
     if (levy.remaining > 0) continue;
     delete city.recruitment;
     const joined = Math.min(levy.amount, Math.max(0, levy.cap - city.troops));
+    if (joined<levy.amount && state.council) {
+      city.civilians=population(city)+levy.amount-joined;
+      city.lostLabor=Math.max(0,(city.lostLabor||0)-levy.amount+joined);
+    }
     city.manpower = Math.min(city.manpowerMax, city.manpower + levy.amount - joined);
     city.training = blendTraining(city.troops, city.training, joined, levy.training);
     city.troops += joined;
+    if(levy.mode==="household")city.household=(city.household||0)+joined;
+    if(levy.mode==="farm")city.farmGuard=(city.farmGuard||0)+joined;
     if (city.owner === state.player) events.push({ turn: state.turn, kind: "order", city: city.key, faction: city.owner,
       text: cityNameV2(world, city.key) + "完成编练，" + joined + " 人入伍" + (joined < levy.amount ? "，其余壮丁归籍。" : "。") });
   }
@@ -787,6 +797,7 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
   }
 
   fromCity.troops -= troops;
+  if(state.council) reduceGroups(fromCity);
   state.factions[player].grain -= grainCost;
   clearOfficerCityRole(state, off.key);
   off.city = null;
@@ -810,6 +821,7 @@ function launchCorpsArmy(world, state, corps, fromCity, toCityKey, stance, route
   });
   army.eliteUnit = fromCity.eliteUnit || null;
   army.training = Number.isFinite(fromCity.training) ? fromCity.training : 52;
+  if(state.council)army.training=Math.max(12,army.training-equip(fromCity,fromCity.troopType,troops));
   army.fatigue = 0;
   off.armyId = army.id;
   if (deputy) deputy.armyId = army.id;
@@ -937,7 +949,7 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
     }
 
     // C. Priority 1: Rescue any besieged city inside this corps
-    if (corpsArmies.length < maxCorpsArmies) {
+    if (!state.council && corpsArmies.length < maxCorpsArmies) {
       const besiegedInCorps = corps.cities.filter((ck) => state.sieges?.[ck]);
       for (const cryKey of besiegedInCorps) {
         const already = (state.armies || []).some((a) => a.faction === player && a.targetCity === cryKey && a.stance === "reinforce");
@@ -1094,18 +1106,18 @@ export function runPlayerCorpsDekad(world, state, events = [], only = null) {
       } else if (corps.mission === "defend" && state.turn % 3 === 0) {
         const weakBorder = corps.cities
           .map((ck) => state.cities[ck])
-          .filter((c) => c && c.troops < 1300 && (cityByKey(world, c.key)?.links || []).some(
+          .filter((c) => c && (!state.council || !state.sieges[c.key] && !state.armies.some(a=>a.targetCity===c.key)) && c.troops < 1300 && (cityByKey(world, c.key)?.links || []).some(
             (nb) => state.cities[nb] && isHostileV2(state, player, state.cities[nb].owner),
           ))
           .sort((a, b) => a.troops - b.troops)[0];
         if (weakBorder) {
           const donor = corps.cities
             .map((ck) => state.cities[ck])
-            .filter((c) => c && c.key !== weakBorder.key && !state.sieges?.[c.key] && c.troops >= 1700)
+            .filter((c) => c && c.key !== weakBorder.key && !state.sieges?.[c.key] && c.troops >= (state.council?1900:1700))
             .sort((a, b) => b.troops - a.troops)
-            .find((c) => !(cityByKey(world, c.key)?.links || []).some((nb) => state.cities[nb] && isHostileV2(state, player, state.cities[nb].owner))
+            .find((c) => (!state.council || !state.armies.some(a=>a.targetCity===c.key && a.stance==="attack")) && !(cityByKey(world, c.key)?.links || []).some((nb) => state.cities[nb] && isHostileV2(state, player, state.cities[nb].owner))
               && findRoadPath(world, state, player, c.key, weakBorder.key, { allowEnemyEnd: false }));
-          if (donor) sendCorpsConvoy(world, state, corps, donor, weakBorder.key, clamp(donor.troops - 1100, 450, 650), "固防", events);
+          if (donor) sendCorpsConvoy(world, state, corps, donor, weakBorder.key, state.council?Math.min(650,donor.troops-1450):clamp(donor.troops - 1100, 450, 650), "固防", events);
         }
       } else if (corps.mission === "logistics" && state.turn % 3 === 0) {
         let destKey = (corps.supplyToCity && state.cities[corps.supplyToCity]?.owner === player) ? corps.supplyToCity : null;

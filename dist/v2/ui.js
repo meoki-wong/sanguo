@@ -1,3 +1,4 @@
+import {attachVault} from "./cloud-save.js";
 import { threeMonthCost } from "./aftermath.js";
 import { population, productivity } from "./households.js";
 // 经略三国 7.0 — 会战战术沙盘 / 名将水墨立绘 / 动态外交使节 / 四脉变法与特种兵 / 潜伏暗桩谍网 / 动态天象
@@ -703,6 +704,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           </div>
           <span class="v2-badge" style="background:${factionColor(city.owner)}">${esc(ownerName)} · ${esc(cMeta.region)}</span>
         </div>
+        <div class="city-imperial">${city.owner===state.player ?
+          '<button class="v2-btn secondary" id="city-memorial">全国奏议</button><button class="v2-btn secondary" id="city-authority">战区委任</button>' :
+          '<button class="v2-btn primary" id="city-war">经略此地</button><button class="v2-btn secondary" id="city-diplomatic">遣使议约</button>'}</div>
         <div style="display:flex;flex-wrap:wrap;gap:0.35rem">
           ${state.emperorCity === cityKey ? `<span class="v2-specialty-pill">👑 汉帝行在（天子驻跸）</span>` : ""}
           ${city.eliteUnit && ELITE_UNITS_V7[city.eliteUnit] ? `<span class="v7-elite-pill" style="--el-col:${ELITE_UNITS_V7[city.eliteUnit].badgeColor}">${ELITE_UNITS_V7[city.eliteUnit].icon} 王牌·${esc(ELITE_UNITS_V7[city.eliteUnit].name)}</span>` : ""}
@@ -841,6 +845,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           <div class="v2-stat-box">
             <small>治安 ${orderVal}/100 · 民怨 ${city.unrest||0}/100</small>
             <button type="button" class="v2-btn quiet" id="city-unrest">查民情与赈济</button>
+            <span class="v2-muted">军械 ${Number(city.gear??4)} · 马匹 ${Number(city.horses??3)} · 府兵 ${Number(city.household||0)} · 屯田 ${Number(city.farmGuard||0)}</span>
             <small>${esc(staffing)}</small>
             <div class="v2-bar order"><i style="width:${orderVal}%"></i></div>
           </div>
@@ -1253,6 +1258,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     preserveScroll(inspectorBody, () => {
       inspectorBody.innerHTML = html;
       const tabs = $("city-sections");
+      const shortcuts=inspectorBody.querySelector(".city-imperial");
+      if(shortcuts)inspectorBody.prepend(shortcuts);
       const panels = [...inspectorBody.querySelectorAll("[data-city-section]")];
       const names = (isOwn ? ["围城", "治理", "出征", "城防", "人事", "详情"] : ["围城", "研判", "合围", "谍报", "人事", "详情"])
         .filter(name => panels.some(panel => panel.dataset.citySection === name));
@@ -1478,6 +1485,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     $("btn-city-recruit-emergency")?.addEventListener("click", () => {
       applyCommand((s) => recruitCityTroops(world, s, cityKey, { mode: "emergency" }));
     });
+    for(const [id,pane] of Object.entries({"city-war":"campaign","city-diplomatic":"embassies","city-memorial":"memorial","city-authority":"fronts"})){
+      $(id)?.addEventListener("click",()=>openNational(pane,cityKey));
+    }
     $("city-unrest")?.addEventListener("click",()=>openNational("people",cityKey));
     $("btn-city-drill")?.addEventListener("click", () => {
       const ok = applyCommand((s) => drillCityTroops(world, s, cityKey));
@@ -3192,12 +3202,15 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         <label>当前战局</label>
         <div class="menu-settings">
           <button type="button" class="v2-btn quiet" id="menu-toggle-tactical">${getState().tacticalMode === "auto" ? "⚔️ 会战: 自动结算" : "⚔️ 会战: 亲临督战"}</button>
+          <button type="button" class="v2-btn quiet" id="menu-detail">${getState().lowDetail?"画质 · 省电":"画质 · 精细"}</button>
+          <button type="button" class="v2-btn quiet" id="menu-light">${getState().cycleLight?"晨昏 · 开":"晨昏 · 关"}</button>
           <button type="button" class="v2-btn quiet" id="menu-toggle-weatherfx">${getState().weatherFxEnabled === false ? "🌨️ 天象粒子: 关" : "🌨️ 天象粒子: 开"}</button>
           <button type="button" class="v2-btn quiet" id="menu-toggle-bgm">${sound?.isBgmEnabled?.() ? "🎵 雅乐已开" : "🎵 古风雅乐: 关"}</button>
           <button type="button" class="v2-btn quiet" id="menu-toggle-sfx">${sound?.isMuted?.() ? "🔇 音效已闭" : "🔊 音效已开"}</button>
         </div>
       </div>
 
+      <details data-pane="saves" class="personal-vault" id="cloud-save"></details>
       <div class="national-row" data-pane="saves">
         <button type="button" class="v2-btn secondary" id="menu-export-save">导出存档 JSON</button>
         <button type="button" class="v2-btn quiet" id="menu-export-quarterly" hidden>导出迁移前旧档</button>
@@ -3265,6 +3278,23 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       applyCommand((s) => setTacticalMode(s, nextMode), nextMode === "auto" ? "关键会战已切换为全自动结算" : "关键会战已开启「亲临督战」战术沙盘");
       renderMenuDialog();
     });
+    attachVault($("cloud-save"),world,getState,loaded=>{
+      if(onNewGame(loaded)===false)return false;
+      selectedEdge=selectedArmyId=null;
+      selectedCity=Object.values(loaded.cities).find(c=>c.owner===loaded.player)?.key||world.cities[0].key;
+      dispatchDraft={from:null,to:null,officer:null,deputy:null,formation:"heyi",troopType:null,troops:800,siegeStance:"storm"};
+      dealDraft.target=null;
+      coordDraft={target:null,origins:[],sync:true,formation:"heyi"};
+      replayIndex=-1;
+      edictTarget=null;
+      closeDialogSafe(dialog);
+      mapApi.fitAll();
+      showTicker("云档已载入。");
+    },(w,raw)=>importCouncilSave(w,raw).state);
+    for(const [id,flag] of [["menu-detail","lowDetail"],["menu-light","cycleLight"]])$(id).onclick=()=>{
+      applyCommand(s=>({...s,[flag]:!s[flag]}),"画面设置已生效。");
+      renderMenuDialog();
+    };
     $("menu-toggle-weatherfx")?.addEventListener("click", () => {
       const nextOn = getState().weatherFxEnabled === false;
       applyCommand((s) => setWeatherFxEnabled(s, nextOn), nextOn ? "已开启九州动态天象粒子特效" : "已关闭天象粒子特效");

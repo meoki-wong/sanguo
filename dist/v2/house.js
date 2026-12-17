@@ -16,7 +16,7 @@ export function constituency(state, person) {
   if (town?.commander === key) posts.push("守将");
   const side = person.governance > person.command ? "文臣" : "武勋";
   const peers = Object.values(state.officers).filter(o => o.faction === person.faction && kin(o.name,person.name));
-  const weight = posts.length * 22 + peers.length * 6 + Math.min(30, Math.floor((person.merit || 0) / 5));
+  const weight = (person.rankGrant||0)*10+Math.min(18,(person.followers||0)*3)+posts.length * 22 + peers.length * 6 + Math.min(30, Math.floor((person.merit || 0) / 5));
   return { posts, side, peers, weight, town };
 }
 

@@ -10,6 +10,7 @@ export function nextDecision(state, incoming) {
   const data = state.council;
   const route = data.route;
   const opening = state.year === 208 && state.player === "liu" && !data.continued && state.cities.jiangxia.owner === state.player;
+  const campaign=data.operation;
   const urgent = data.receipts.find(note => note.urgent && !note.seen);
   if (incoming) return ["边境告急", "查看来敌、城粮和援军，再决定是否调兵。", "前往城池", "threat"];
   if (Object.values(state.officers).some(o=>o.faction===state.player && o.warnedAt!=null && o.loyalty<45))
@@ -20,6 +21,7 @@ export function nextDecision(state, incoming) {
     return ["吴援已断","可转为自守，备齐 12 钱、18 粮并调派壮丁修堤。","改定守策","brief"];
   if (opening && route?.kind === "conserve" && !(route.truce > state.turn) && route.secured == null)
     return ["荆襄议和", "在江夏保有至少千人和四分之一城粮，备好 24 钱、12 粮赴曹营议和。", "查看条款", "brief"];
+  if(campaign&&!incoming)return ["经略"+state.factions[campaign.enemy].name+" · "+campaign.phase,campaign.log.at(-1)?.text||"筹军中","查阅军令","campaign"];
   if (!data.policy) return ["定国策，授职权", "预演下月收支，决定交给重臣的事务。军团进攻目标由你指定。", "制定国策与委任", "policy"];
   if (opening && route?.secured != null) return ["江夏已稳", "可以结卷并保留战局，也可以继续开疆或安排传位。", "查看战役纪事", "journal"];
   if (opening) {
@@ -99,6 +101,9 @@ export function renderCommand(body, world, state, actions) {
   const quick = node("div", "cmd-tools");
   for (const [title, handler] of [["辖城 " + economy.cityCount, actions.cities], ["战区 " + state.corps.length, () => actions.open("fronts")],
     ["民生", () => actions.open("people")], ["诸侯", () => actions.open("rivals")]]) quick.append(button("v2-btn quiet", title, handler));
-  body.replaceChildren(hero, lead, rule, receipt, quick);
+  const shortcuts=node("div","cmd-orders");
+  for(const [key,title] of [["memorial","批阅奏议"],["campaign","战役"],["embassies","盟约"]])
+    shortcuts.append(button("v2-btn quiet",title,()=>actions.open(key)));
+  body.replaceChildren(hero,shortcuts,lead,rule,receipt,quick);
   return name + "  ·  " + current + "  ·  " + (actions.incoming ? cityNameV2(world, actions.incoming.to) + "告急" : title);
 }

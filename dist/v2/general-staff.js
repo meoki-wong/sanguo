@@ -57,26 +57,61 @@ export function defensiveFloor(world,state,c,destination) {
   return Math.ceil(Math.max(garrison, incoming*1.15,flank));
 }
 
+// A city with a hostile neighbour must keep enough defenders after donating a column.
+export function lineReserve(world,state,c,destination) {
+  const neighbours = cityByKey(world,c.key).links.map(k=>state.cities[k])
+    .filter(n=>n.key!==destination && isHostileV2(state,c.owner,n.owner));
+  const breach=cityByKey(world,c.key).links.some(k=>state.sieges[k]||columnsAgainst(state,k).length);
+  const threat = Math.max(0,...neighbours.map(n=>n.troops));
+  return Math.max(defensiveFloor(world,state,c,destination),breach?1450:0,
+    threat ? Math.min(2900,Math.max(1450,Math.ceil(threat*.82))) : 850);
+}
+
 export function findRelief(world,state,fk,towns,target) {
   const funds = state.factions[fk];
+  const attackers = columnsAgainst(state,target.key);
+  const hostile = attackers.reduce((n,a)=>n+a.troops,0);
+  const siege = state.sieges[target.key];
+  const existing = state.armies.some(a=>a.faction===fk && a.targetCity===target.key && a.stance==="reinforce");
+  if(target.reliefAt!=null && (state.turn-target.reliefAt<5 || siege && target.reliefAt>=siege.startedTurn-2) && target.reliefFor===fk) return;
+  if(existing || !hostile || target.troops > hostile*1.4 && target.foodReserve>32) return;
+  const latest = (siege ? 0 : 2) + Math.ceil(Math.min(target.foodReserve/12+1,
+    (target.wall+target.troops*.12)/Math.max(45,hostile*.038)));
   const options = [];
   for (const c of towns) {
     if (c.key===target.key || state.sieges[c.key] || c.troops<1050 || columnsAgainst(state,c.key).length) continue;
     const officer = availableOfficersInCity(state,c.key,fk).filter(o=>o.loyalty>=52)
-      .sort((a,b)=>b.command-a.command)[0];
+      .sort((a,b)=>(b.command-18*Number(b.key===c.governor))-(a.command-18*Number(a.key===c.governor)))[0];
     if (!officer) continue;
     const route = findRoadPath(world,state,fk,c.key,target.key,{allowEnemyEnd:false,maxHops:4});
     if (!route || route.slice(1,-1).some(k=>state.sieges[k] || state.cities[k].owner!==fk)) continue;
-    const available = c.troops-defensiveFloor(world,state,c,target.key);
-    const troops = Math.min(1800,Math.floor(available*.68));
-    if (troops<400) continue;
+    const available = c.troops-lineReserve(world,state,c,target.key);
+    const troops = Math.min(2100,available,Math.max(700,Math.ceil(hostile*1.35-target.troops)));
+    if (troops<400 || (target.troops+troops)*1.25 < hostile) continue;
     const eta = computeMarchDekads(world,route,c.troopType,state.weather,officer,"changshe");
     const grain = campaignMarchGrain(troops,eta,true,state.weather);
-    if (grain+10>funds.grain) continue;
+    if (eta>latest || grain+Math.ceil(troops/550)*eta>funds.grain) continue;
     const score = troops + officer.command*5 - eta*380 - grain*5;
-    options.push({helper:c,helperOff:officer,route,troops,grain,score});
+    options.push({helper:c,helperOff:officer,route,troops,grain,score,eta});
   }
   return options.sort((a,b)=>b.score-a.score)[0];
+}
+
+export function gatherBehindLine(world,s,fk,towns,base){
+  const pool=[];
+  for(const c of towns){
+    if(c.key===base.key||s.sieges[c.key]||columnsAgainst(s,c.key).length||c.troops<1350)continue;
+    const troops=Math.min(1800,c.troops-lineReserve(world,s,c,base.key));
+    if(troops<450)continue;
+    const helperOff=availableOfficersInCity(s,c.key,fk).filter(o=>o.loyalty>=55).sort((a,b)=>b.command-a.command)[0];
+    if(!helperOff)continue;
+    const route=findRoadPath(world,s,fk,c.key,base.key,{allowEnemyEnd:false,maxHops:4});
+    if(!route||route.slice(1).some(k=>s.sieges[k]||s.cities[k].owner!==fk))continue;
+    const time=computeMarchDekads(world,route,c.troopType,s.weather,helperOff,"changshe");
+    const grain=campaignMarchGrain(troops,time,true,s.weather);
+    if(s.factions[fk].grain>=grain+65)pool.push({helper:c,helperOff,route,troops,grain,score:troops-time*140});
+  }
+  return pool.sort((a,b)=>b.score-a.score)[0];
 }
 
 export function targetValue(world, state, base, target) {

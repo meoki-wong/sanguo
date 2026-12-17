@@ -1,3 +1,4 @@
+import {hinterland} from "./terrain-details.js";
 import { landscape } from "./landscape.js";
 // 经略三国 2.0 — 九州高性能离屏缓存沙盘与 GPU 流畅演播引擎
 
@@ -156,7 +157,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     btn.className = "v2-city-pin";
     btn.dataset.city = c.key;
     btn.setAttribute("aria-label", c.name);
-    btn.innerHTML = `<span class="v2-city-badge"><i class="v2-city-dot"></i><em class="v2-city-crown" hidden title="汉帝驻跸">帝</em><em class="v2-city-hero" hidden title="在野名士">贤</em><em class="v2-city-spy" hidden title="潜伏暗桩">谍</em><em class="v2-city-siege" hidden>围</em></span><span class="v2-city-label"><b>${c.name}</b><small class="v2-city-meta"></small></span><span class="v2-city-wall" hidden><i></i></span>`;
+    btn.innerHTML = `<span class="city-hit" aria-hidden="true"></span><span class="v2-city-badge"><i class="v2-city-dot"></i><em class="v2-city-crown" hidden title="汉帝驻跸">帝</em><em class="v2-city-hero" hidden title="在野名士">贤</em><em class="v2-city-spy" hidden title="潜伏暗桩">谍</em><em class="v2-city-siege" hidden>围</em></span><span class="v2-city-label"><b>${c.name}</b><small class="v2-city-meta"></small></span><span class="v2-city-wall" hidden><i></i></span>`;
 
     btn.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0 || !state) return;
@@ -205,6 +206,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     markerLayer.append(btn);
     cityPins.set(c.key, {
       btn,
+      hit: btn.querySelector(".city-hit"),
       dot: btn.querySelector(".v2-city-dot"),
       crownTag: btn.querySelector(".v2-city-crown"),
       heroTag: btn.querySelector(".v2-city-hero"),
@@ -780,6 +782,28 @@ export function createMapV2(world, stage, callbacks = {}) {
       entries.push({ c, city, pin, px, py, besieged });
     }
 
+    // Clip the invisible tap surface at the perpendicular bisector between neighbours.
+    // Label and badge rendering stay independent of hit order and ownership.
+    for (const a of entries) {
+      let poly=[[-18,-18],[18,-18],[18,18],[-18,18]];
+      for(const b of entries){
+        if(a===b)continue;
+        const x=b.px-a.px,y=b.py-a.py;
+        if(Math.abs(x)>50||Math.abs(y)>50)continue;
+        const side=v=>v[0]*x+v[1]*y-(x*x+y*y)*.5;
+        const next=[];
+        for(let i=0;i<poly.length;i++){
+          const v=poly[i],q=poly[(i+1)%poly.length],m=side(v),n=side(q);
+          if(m<=0)next.push(v);
+          if((n<=0)!==(m<=0)){
+            const f=m/(m-n);
+            next.push([v[0]+f*(q[0]-v[0]),v[1]+f*(q[1]-v[1])]);
+          }
+        }
+        poly=next;
+      }
+      a.pin.hit.style.clipPath="polygon("+poly.map(v=>(v[0]+18).toFixed(2)+"px "+(v[1]+18).toFixed(2)+"px").join(",")+")";
+    }
     entries.sort((a, b) => {
       const p = (it) => (it.c.key === selectedCity ? 10 : it.besieged ? 8 : it.city.owner === state.player ? 5 : 1);
       return p(b) - p(a);
@@ -838,7 +862,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     const { rect, fit } = layout;
     const tStart = performance.now();
 
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const ratio = Math.min(window.devicePixelRatio || 1, state.lowDetail?1:2);
     const pw = Math.round(rect.width * ratio);
     const ph = Math.round(rect.height * ratio);
     if (canvas.width !== pw) canvas.width = pw;
@@ -874,6 +898,29 @@ export function createMapV2(world, stage, callbacks = {}) {
       markerLayer.dataset.zoomLod = lod;
     }
 
+    hinterland(ctx,state,cityPositions,z,fit.scale,seasonKey,overlayMode);
+    const march=state.council?.operation;
+    if(march){
+      const target=cityPositions.get(march.city);
+      const pixel=1/(z*fit.scale);
+      ctx.save();
+      const stroke=march.paused?"#ded2af":"#ffdb81";
+      for(const a of march.axes){
+        if(state.cities[a].owner!==state.player)continue;
+        const origin=cityPositions.get(a);
+        drawCurvedArrow(origin,target,"#452619",{lineWidth:6,alpha:.75});
+        drawCurvedArrow(origin,target,stroke,{lineWidth:3.5,dashed:march.phase==="备战",alpha:.98});
+      }
+      ctx.translate(...target);
+      ctx.scale(pixel,pixel);
+      for(const [color,width] of [["#46220b",5],[stroke,2]]){
+        ctx.strokeStyle=color;ctx.lineWidth=width;
+        for(let j=0;j<4;j++){
+          ctx.rotate(Math.PI/2);ctx.beginPath();ctx.arc(0,0,26,.2,1.37);ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
     // Selected city neighbor links highlight
     if (selectedCity && cityByKey.has(selectedCity)) {
       const sc = cityByKey.get(selectedCity);
@@ -1151,6 +1198,10 @@ export function createMapV2(world, stage, callbacks = {}) {
       ctx.restore();
     }
 
+    if(state.cycleLight){
+      const tone=["#13234235","#ffbb5212","#37213547"][state.turn%3];
+      ctx.save();ctx.fillStyle=tone;ctx.fillRect(0,0,pw,ph);ctx.restore();
+    }
     if (staticPinsDirty) {
       syncCityPins(rect, fit);
       syncFortPins(rect, fit);
@@ -1193,7 +1244,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       const fastActive = Boolean(armyAnim) || fxList.length > 0;
       const ambActive = hasAmbientWork();
       perfStats.idleRafActive = fastActive || ambActive;
-      if (fastActive || ts - lastDrawTs >= 45) {
+      if (fastActive || ts - lastDrawTs >= (state.lowDetail?110:48)) {
         lastDrawTs = ts;
         draw();
       }

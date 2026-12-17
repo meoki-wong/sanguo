@@ -144,6 +144,13 @@ export function createSoundController() {
       } else if (name === "fire") {
         tone(audio, { freq: 320, endFreq: 1180, type: "sawtooth", start: 0, duration: 0.22, peak: 0.07 });
         tone(audio, { freq: 740, endFreq: 240, type: "triangle", start: 0.08, duration: 0.28, peak: 0.06 });
+      } else if (name === "seal-order") {
+        // Hardwood tally and ink seal.
+        for(const hit of [0,.095])tone(audio,{freq:320,endFreq:108,type:"triangle",start:hit,duration:.09,peak:.064});
+        tone(audio,{freq:123,endFreq:47,type:"sine",start:.28,duration:.31,peak:.11});
+      } else if(name==="departure"){
+        for(const hit of [0,.18,.48])tone(audio,{freq:110,endFreq:43,type:"sine",start:hit,duration:.36,peak:.13});
+        pluckGuqin(audio,220,1.2,.021);
       } else if (name === "siege") {
         tone(audio, { freq: 98, endFreq: 42, type: "sine", start: 0, duration: 0.28, peak: 0.16 });
         tone(audio, { freq: 145, endFreq: 55, type: "triangle", start: 0.14, duration: 0.22, peak: 0.1 });
