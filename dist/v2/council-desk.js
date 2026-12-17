@@ -1,3 +1,4 @@
+import { allowancePanel } from "./allowance.js";
 import { installAssignments, recommendAssignments } from "./assignments.js";
 import { proceedings } from "./proceedings.js";
 import { chapter } from "./chapters.js";
@@ -93,7 +94,7 @@ export function createCouncilDesk(world, api) {
     const key = "jiangxia";
     const port = state.cities[key];
     const stock = state.factions[state.player];
-    const balance = councilBalance(state);
+    const balance = councilBalance(state, state.council.policy, state.turn+1);
     const economy = estimateFactionEconomy(state, state.player);
     const opening = !data.continued && state.year === 208 && state.player === "liu" && port.owner === state.player;
     if (opening) {
@@ -132,7 +133,7 @@ export function createCouncilDesk(world, api) {
     const signed = (n) => (n > 0 ? "+" : "") + n;
     content.append(card(policy ? councilPresets[policy.objective].label : "全国方略待颁",
       desc("国库 " + stock.treasury + " 钱 · 国粮 " + stock.grain + " 石"
-        + (balance ? " · 本月余 " + balance.coins + " 钱 / " + balance.grain + " 粮" : "")),
+        + (balance ? " · 下旬可拨 " + balance.coins + " 钱 / " + balance.grain + " 粮" : "")),
       desc("月度净收 " + signed(economy.netTreasury) + " 钱 / " + signed(economy.netGrain) + " 粮，已计军饷与工程用工"),
       desc("月末委任 · " + (Object.keys(mandates).filter(k => state.autoGovernance[k]).map(k => mandates[k]).join("、") || "尚未授权")),
       group(button(policy ? "调整方略" : "制定方略", "policy", () => select("policy"), "primary"),
@@ -147,8 +148,9 @@ export function createCouncilDesk(world, api) {
     permissions ??= state.council.policy || Object.values(state.autoGovernance).some(Boolean)
       ? Object.fromEntries(Object.keys(mandates).map(k => [k, Boolean(state.autoGovernance[k])]))
       : recommendedMandates(limitDraft.objective);
+    permissions.autoRecruit ??= state.council.officialLevy !== false;
     const draftPlan = current => issueCouncilPlan(current, limitDraft.objective, limitDraft, permissions);
-    const authority = group(...Object.entries(mandates).map(([key, name]) => {
+    const authority = group(...Object.entries({...mandates,autoRecruit:"官员征募"}).map(([key, name]) => {
       const toggle = button(name, "permit-" + key, () => {
         permissions[key] = !permissions[key];
         comparison = undefined;
@@ -160,34 +162,28 @@ export function createCouncilDesk(world, api) {
     authority.classList.add("mandate-switches");
     const row = group(...Object.entries(councilPresets).map(([key, preset]) => {
       const control = button(preset.label, "policy-" + key, () => {
-        limitDraft = { ...preset, objective: key }; permissions = recommendedMandates(key); comparison = undefined; render();
+        limitDraft = { ...preset, objective: key }; permissions = {...recommendedMandates(key),autoRecruit:permissions.autoRecruit}; comparison = undefined; render();
       });
       control.setAttribute("aria-pressed", String(limitDraft.objective === key));
       return control;
     }));
-    const values = { coins: "月度钱", grain: "月度粮", civil: "民政钱上限", retainCoins: "钱底线", retainGrain: "粮底线", recruits: "委任募兵", columns: "委任调度" };
-    const inputs = Object.entries(values).map(([key, label]) => {
-      const input = node("input");
-      input.type = "number";
-      input.min = 0;
-      input.max = key === "columns" ? 20 : key === "recruits" ? 9999 : 999;
-      input.value = limitDraft[key];
-      input.oninput = () => { limitDraft[key] = input.valueAsNumber; comparison = undefined; content.querySelector(".comparison")?.remove(); };
-      return labeled(label, input);
-    });
+    const allowance = allowancePanel(state,limitDraft,expanded,permissions,()=>{
+      comparison = undefined;
+      content.querySelector(".comparison")?.remove();
+    },node);
     const advice = {
-      steward: "重臣负责营建、招贤、训练与补防。边城少于 1400 人时按预算募兵，不擅自攻城。",
+      steward: "重臣理政，州牧统筹本州。官员按防务缺口补兵，不擅自攻城。",
       defend: "优先在江夏或受威胁的城市备粮。礼聘一名在野人才需 24 钱。",
       restore: "优先投资城建。民政开支与州牧共享，工程和征兵争用同一城的劳力。",
       advance: "为战区预留更多军粮。进攻由你指定目标的军团择机执行。",
     };
     content.append(card("全国月度方略", row, desc(advice[limitDraft.objective]),
-      node("strong", "月末委任 · 可逐项开关"), authority,
-      desc((permissions.autoDrill ? "每月练一城边军至训练不低于 80，每次 18 钱、12 粮。" : "")
-        + (permissions.autoPersonnel && limitDraft.civil < 24 ? "民政上限不足 24 钱，无法礼聘在野人才。" : "")
-        + "切换方略会重选委任，颁布后生效。"),
-      ...(expanded ? [group(...inputs)] : [desc(Object.entries(values).map(([key, label]) => label + " " + limitDraft[key]).join(" · "))]),
-      group(button(expanded ? "收起额度" : "修改额度", "budget-edit", () => { expanded = !expanded; render(); }),
+      node("strong", "中枢委任 · 颁布后生效"), authority,
+      desc("官员征募适用于州牧、太守、守将和大将军。军团另行授权，共用人数上限。州牧另有地方职权。"),
+      desc("每月额度是全境委任上限，按实扣款。下月重算，余额不累加。民政包含在用钱额度内。"),
+      allowance,
+      desc("常募一批 22 钱 16 粮 · 操练一次 18 钱 12 粮 · 礼聘一人 24 钱"),
+      group(button(expanded ? "收起额度" : "修改额度", "budget-edit", () => { expanded = !expanded; render(); const grid=content.querySelector(".allowance-grid"); if (expanded) grid.scrollIntoView({block:"start"}); else content.scrollTop=0; }),
         button("推演三旬", "budget-preview", () => {
           try {
             const settle = (initial) => {
@@ -196,6 +192,7 @@ export function createCouncilDesk(world, api) {
               for (let i = 0; i < 3 && next.outcome === "ongoing"; i++) {
                 next = advanceDekad(world, next);
                 work.push(...next.lastTurnEvents.filter(e => ["cabinet-work", "council-provisions-stock"].includes(e.kind)).map(e => e.text.replace("军机自动理政 · ", "")));
+                if(next.turn%3===0) work.push(...(next.council.officeReports||[]).filter(r=>!r.done).slice(0,2).map(r=>r.text));
               }
               const stock = next.factions[next.player];
               const limited = Object.values(next.council.month?.lines ?? {}).filter(({ constrained }) => constrained).length;
@@ -210,11 +207,14 @@ export function createCouncilDesk(world, api) {
         }),
         button("颁布方略", "budget-apply", () => mutate(draftPlan,
           "全国预算与委任已生效。", () => { tab = "brief"; limitDraft = permissions = comparison = undefined; content.scrollTop = 0; }), "primary"))));
+    const controls = content.querySelector('[data-national="budget-apply"]').parentElement;
+    controls.classList.add("budget-actions");
+    content.append(controls);
     if (comparison) {
       const preview = card("三旬对照", desc("现行 · " + comparison[0]), desc("新案 · " + comparison[1]),
       desc("按当前局势和规则对手推演。新情报、外交变动或模型决策会影响实际结果。"));
       preview.classList.add("comparison");
-      content.append(preview);
+      content.insertBefore(preview,controls);
       content.scrollTop = content.scrollHeight;
     }
   }
@@ -222,6 +222,7 @@ export function createCouncilDesk(world, api) {
   function pending(state) {
     const rows = state.council.receipts.filter(({ seen }) => !seen).slice().sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.turn - a.turn);
     const row = rows[0];
+    if (row?.kind === "civil-warning") content.append(pages.unrest(state,row.city));
     if (row) content.append(card(row.urgent ? "待决急报" : "本旬奏报", desc(row.text),
       group(button("定位地图", "locate", () => leave(api.locate, row.city)),
         button("阅知", "read", () => mutate((value) => readCouncilReceipt(value, row.id), "已阅。"))),
@@ -242,6 +243,7 @@ export function createCouncilDesk(world, api) {
     chooser.onchange = () => { focusCity = chooser.value; render(); };
     const work = state.council.transitions[key];
     content.append(card("战后接管", labeled("城池", chooser),
+      desc("压力从 24 起。接管中断每月 +11，治安低于 52 时 +19。达 52 预警，预警满六旬且压力达 92、未被围时自立。"),
       desc((work.finished == null ? "待执约 " : "已完成 ") + work.progress + " 月 · 地方压力 " + work.pressure
         + " · " + (work.signed ? recoveryPolicies[work.policy].label : "等待择定接管方案")),
       ...(work.finished == null ? Object.entries(recoveryPolicies).map(([id, terms]) => group(
@@ -254,11 +256,22 @@ export function createCouncilDesk(world, api) {
     const rows = orderedFronts(state);
     const jobs = recommendAssignments(state);
     if (jobs.length) content.append(card("就地分任州牧与都督",
-      desc("保留原有任命，州牧发展农商，都督守备未划辖区。共享国策预算，军团不主动进攻或征兵。"),
+      desc("保留原有任命。州牧补官、赈济、营建、练兵、州内驰援，按征募授权补防。都督只守备，征兵与进攻须另授。"),
       ...jobs.map(job=>desc(job.region+"　"+(job.governor ? "州牧 "+job.governor.name+"　":"")
         +(job.commander ? "都督 "+job.commander.name+" · "+job.available.length+" 城":""))),
       button(state.council.policy?"按此任命":"先颁国策","assign-regions",()=>state.council.policy ?
         mutate(s=>installAssignments(world,s),"任命已生效。") : select("policy"),"primary")));
+    const reports=state.council.officeReports || [];
+    const lines = Object.entries(ledger?.lines || {}).filter(([,l])=>l.coins || l.grain);
+    const names={levies:"官员征募",regionalDrill:"州牧操练",governors:"地方营建",court:"中枢理政",relief:"地方赈济",
+      recovery:"新郡接管",reserve:"城粮预储",drill:"边军操练",logistics:"粮道",field:"行军续粮",provincialAid:"州内驰援",muster:"边境补防"};
+    content.append(card("州郡履职 · 最近月结",
+      desc("州牧统筹辖区，优先安民与补防。国库留存和州牧留备取较高值。官员征募、操练不占民政钱。"),
+      ...(reports.length ? reports.slice().sort((a,b)=>Number(b.done)-Number(a.done)).map(row=>desc((row.done?"已办　":"待办　")+row.text))
+        : [desc("月结后列出执行人、各城结果和未办原因。")]),
+      group(button("委任州牧与军团","post-offices",()=>leave(api.fronts)),button("修改预算与授权","edit-plan",()=>select("policy")))));
+    if (lines.length) content.append(card("最近拨付明细",...lines.map(([k,l])=>desc((names[k]||rows.find(c=>c.id===k)?.name||"军团")
+      +"　"+l.coins+" 钱 · "+l.grain+" 粮"))));
     for (const entry of rows) {
       const payment = ledger?.lines[entry.id];
       const priority = state.council.fronts[entry.id] ?? 2;
@@ -341,7 +354,7 @@ export function createCouncilDesk(world, api) {
       const names = { model: "模型拟令", rules: "规则拟令", fallback: "模型异常，由规则接手" };
       if (sources.length) content.append(card("本月决策来源", ...sources.map(([key, aim]) => desc((state.factions[key]?.name ?? key) + " · " + names[aim.source]))));
     }
-    else ({ brief, policy, pending, fronts, journal, ...pages })[tab](state);
+    else ({ brief, policy, pending, fronts, journal, ...pages })[tab](state,focusCity);
   }
 
   dialog.querySelector("[data-national-close]").onclick = () => dialog.close();

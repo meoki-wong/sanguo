@@ -27,7 +27,7 @@ export function installAssignments(world, state) {
   let next=state;
   for (const job of recommendAssignments(state)) {
     const {region,governor,commander,available}=job;
-    if (governor) next=appointRegionalGovernor(world,next,region,governor.key,"develop");
+    if (governor) next=appointRegionalGovernor(world,next,region,governor.key,"balanced");
     if (commander) next=createCorps(world,next,{name:region+"守备军",commanderKey:commander.key,
       cityKeys:available,mission:"defend",allowRecruit:false});
   }

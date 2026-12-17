@@ -58,9 +58,9 @@ export function handleMinister(state, key, action) {
   return next;
 }
 
-function stripOffices(state,key) {
-  for (const [job, holder] of Object.entries(state.courtOffices[state.player] || {}))
-    if (holder === key) state.courtOffices[state.player][job] = null;
+export function stripOffices(state,key,faction=state.player) {
+  for (const [job, holder] of Object.entries(state.courtOffices[faction] || {}))
+    if (holder === key) state.courtOffices[faction][job] = null;
   for (const [region,g] of Object.entries(state.governors)) if (g.officer === key) delete state.governors[region];
   for (const c of Object.values(state.cities)) {
     if (c.governor === key) c.governor = null;
@@ -91,8 +91,7 @@ export function settleHouse(world,state,events) {
       report(state,events,"court-warning",o.city,o.name + "心怀不满，缘由为" + (o.grievance || "忠诚过低") + "。两月内召见或行赏，谨防离心。",true);
     } else if (state.turn - o.warnedAt >= 6 && !state.sieges[o.city]) {
       if ((town.governor === o.key || town.commander === o.key && !town.governor) && (weight >= 40 || town.publicOrder < 50)) {
-        secede(world,state,town.key,events);
-        for (const person of Object.values(state.officers)) if (person.faction === town.owner) stripOffices(state,person.key);
+        secede(world,state,town.key,events,"minister");
         break;
       }
       const refuge = cityByKey(world,town.key).links.map(k=>state.cities[k]).find(c=>c.owner !== state.player && !state.sieges[c.key]);

@@ -100,6 +100,28 @@
 #national-dialog .chapter-finale{padding:24px 18px;border-color:#ba995b;background:linear-gradient(105deg,#0a1715 8%,#0f1e1dcf 68%,#161b16a6),url(../assets/mandate.webp) center/cover}
 #national-dialog .chapter-finale h3{font:700 23px var(--title);color:var(--gold)}
 #national-dialog .chapter-finale .national-copy{color:#f7e9d1;line-height:1.8}
+.budget-actions {position:sticky;bottom:0;background:#132321;z-index:3;padding:6px;border-top:1px solid #726447;box-shadow:0 -6px 10px #142321bf}
+.budget-actions button {flex:1;white-space:nowrap}
+@media(max-width:480px){.budget-actions button{padding:6px 2px;font-size:.79rem}}
+.allowance,.unrest-detail {display:grid;gap:8px;min-width:0}
+.allowance-summary {display:grid;gap:6px;grid-template-columns:repeat(5,minmax(0,1fr))}
+.allowance-summary div,.allowance-grid label {display:grid;gap:4px;background:#132220;border:1px solid #47544a;padding:9px;border-radius:4px}
+.allowance-summary strong,.unrest-detail strong {color:#f4d191;font-variant-numeric:tabular-nums}
+.allowance-summary .empty strong {color:#ffad83}
+.allowance-grid {display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.allowance-grid label {grid-template-columns:1fr 5rem;align-items:center;font-size:.88rem}
+.allowance-grid input {min-width:0;font-size:1rem;text-align:right;padding:7px;background:#0d1a19;color:#ffdf9e;border:1px solid #907755}
+.allowance-grid small {grid-column:1/-1}
+.allowance small {font-size:.8rem;line-height:1.45;color:#bfcfc3}
+.unrest-detail progress {width:100%;height:.58rem;accent-color:#d87750}
+.national-card summary {cursor:pointer;color:#f6d597;padding:.45rem 0}
+#national-dialog .mandate-switches {grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:700px){
+ .allowance-summary,#national-dialog .mandate-switches {grid-template-columns:repeat(3,minmax(0,1fr))}
+ .allowance-summary div {padding:6px;gap:1px}
+ .allowance-grid {grid-template-columns:1fr}
+ #national-dialog .mandate-switches button{padding:6px 2px;font-size:.78rem}
+}
 #national-dialog .national-body,#entrance .entry-stage,.v2-dialog-body{overscroll-behavior:contain}
 @media(max-width:700px) and (min-height:680px){
   #tactical-dialog[open]{width:calc(100vw - 8px);max-width:calc(100vw - 8px)}

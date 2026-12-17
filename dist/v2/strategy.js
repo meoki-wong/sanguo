@@ -1,3 +1,5 @@
+import { threatsTo, targetValue } from "./general-staff.js";
+import { canAid, payAid } from "./unrest.js";
 import { activeTreaty, cityByKey, clamp, isHostileV2 } from "./constants.js";
 
 export const intentions = { recover: "休养补损", relieve: "驰援解围", muster: "合兵备战", balance: "联合制衡", march: "谋取边郡", trade: "通商修好" };
@@ -62,11 +64,14 @@ export function reviewStrategies(world, state, events) {
     const last = plans[fk];
     const aim = state.council.rivals[fk];
     const here = towns.filter(c => c.owner === fk);
-    const siege = here.find(c => state.sieges[c.key]);
+    const danger = threatsTo(state,here)[0];
+    const siege = danger?.city;
+    const trouble = here.filter(c=>c.unrest>=30 || c.publicOrder<50)
+      .sort((a,b)=>(b.unrest||0)-(a.unrest||0)||a.publicOrder-b.publicOrder)[0];
     const short = state.armies.some(a => a.faction === fk && a.supplyCut && a.troops > 0);
     const tired = (fac.fatigue || 0) >= 48 || (fac.regroup && fac.fatigue > 8);
     if (!tired) delete fac.regroup;
-    const recover = tired || short || fac.grain < 40 || fac.treasury < 12 || aim?.choice === "reserve";
+    const recover = tired || short || Boolean(trouble) || fac.grain < 40 || fac.treasury < 12 || aim?.choice === "reserve";
     const enemy = fk !== leader && isHostileV2(state,fk,leader)
       && (strength[leader] >= Math.max(size * 1.6,15) || trust(state,fk,leader) <= -24);
     const retain = last && state.turn < last.since + 12;
@@ -75,7 +80,7 @@ export function reviewStrategies(world, state, events) {
       for (const key of cityByKey(world, base.key).links) {
         const target = state.cities[key];
         if (!target || !isHostileV2(state,fk,target.owner)) continue;
-        const score = base.troops - target.troops - target.wall * .6 - trust(state,fk,target.owner) * 20
+        const score = targetValue(world,state,base,target) + base.troops - target.troops - target.wall * .6 - trust(state,fk,target.owner) * 20
           + (enemy && target.owner === leader ? 1300 : 0) + (retain && last.target === key ? 1800 : 0)
           + (aim?.focus === target.owner ? 1100 : 0) + (base.commander ? 280 : 0);
         opportunities.push({ base, target, score });
@@ -85,25 +90,23 @@ export function reviewStrategies(world, state, events) {
     const needsMen = best && best.base.troops < 1.6 * best.target.troops + 650;
     const kind = siege ? "relieve" : recover ? "recover" : !best ? "trade" : enemy && best.target.owner === leader
       ? "balance" : needsMen ? "muster" : "march";
-    const reason = siege ? "辖城被围" : short ? "粮道被截" : tired ? (fac.regroup ? "失地整军" : "久战民疲")
-      : recover ? "优先补仓" : !best ? "边境已有和约" : kind === "balance" ? "强邻扩张"
+    const reason = siege ? (danger.siege ? "辖城被围" : "敌军逼近，预计缺 "+danger.shortage+" 人") : short ? "粮道被截" : tired ? (fac.regroup ? "失地整军" : "久战民疲")
+      : trouble ? "安民止乱" : recover ? "优先补仓" : !best ? "边境已有和约" : kind === "balance" ? "强邻扩张"
         : trust(state,fk,best.target.owner) < -15 ? "报复旧怨" : needsMen ? "前军尚弱" : "边郡可取";
-    const target = siege?.key || best?.target.key || null;
+    const target = siege?.key || trouble?.key || best?.target.key || null;
     const same = last?.kind === kind && last.target === target;
     plans[fk] = { kind, reason, target, base: best?.base.key || null, since: same ? last.since : state.turn,
-      before: same ? last.before : last?.kind || null, enemy: best?.target.owner ?? null };
+      before: same ? last.before : last?.kind || null, enemy: danger?.enemy ?? best?.target.owner ?? null };
     fac.law = recover || here.some(c => c.publicOrder < 55) ? "relief" : fac.grain < 75 ? "transport" : "ordinary";
     if (!state.turn || state.turn % 3) continue;
+    if (trouble && !canAid(state,trouble)) payAid(state,trouble);
     if (enemy && !siege && (aim?.choice === "bargain" || strength[leader] >= size * 2)) negotiate(state, fk, leader, strength, events);
-    if (!recover && !siege && best && best.base.training < 82 && fac.grain >= 66 && fac.treasury >= 55) {
-      fac.treasury -= 16;
-      fac.grain -= 12;
-      best.base.training = Math.min(90, best.base.training + 10);
-    }
-    if (fac.regroup && here.some(c => c.publicOrder < 48) && fac.treasury >= 40) {
-      fac.treasury -= 14;
-      const trouble = here.find(c => c.publicOrder < 48);
-      trouble.publicOrder += 12;
+    // A campaign can prepare an independent second approach. Both cities need
+    // their own command, upkeep and training. The expedition check still decides.
+    if (!recover && !siege && best) {
+      const partner = opportunities.filter(o=>o.target.key===best.target.key && o.base.key!==best.base.key)
+        .sort((a,b)=>b.score-a.score)[0];
+      if (partner && needsMen) plans[fk].support = partner.base.key;
     }
   }
 }

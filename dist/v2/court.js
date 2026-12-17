@@ -543,6 +543,8 @@ export function appointCourtOffice(state, officeId, officerKey) {
   }
 
   map[officeId] = officerKey;
+  if (next.council && officeId === "grand_general") next.council.militaryOffice = officerKey;
+  if (next.council && officeId === "imperial_censor") next.council.inspector = officerKey;
   off.loyalty = clamp(off.loyalty + 8, 0, 100);
 
   const ev = {

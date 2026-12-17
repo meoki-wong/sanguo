@@ -674,7 +674,7 @@ export function appointRegionalGovernor(world, state, region, officerKey, direct
     region,
     officer: officerKey,
     directive,
-    budgetReserve: clamp(Math.round(Number(budgetReserve) || 60), 0, 500),
+    budgetReserve: clamp(Math.round(Number.isFinite(Number(budgetReserve)) ? Number(budgetReserve) : 60), 0, 500),
   };
   const dSpec = GOVERNOR_DIRECTIVES[directive];
   const ev = {

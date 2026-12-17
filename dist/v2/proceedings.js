@@ -1,3 +1,4 @@
+import { canAid, grievance, relieveTown } from "./unrest.js";
 import { nationalCensus, changeLaw, civilLaws, resettleVeterans } from "./households.js";
 import { intentions, trust } from "./strategy.js";
 import { handleMinister, constituency } from "./house.js";
@@ -34,7 +35,45 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
         button("观诸侯", "goals-ai",()=>select("rivals")),button("察群臣","goals-politics",()=>select("house"))));
   }
 
-  function people(state) {
+  function unrest(state, preferred) {
+    const choices = Object.values(state.cities).filter(c=>c.owner===state.player)
+      .sort((a,b)=>(b.unrest||0)-(a.unrest||0) || a.publicOrder-b.publicOrder);
+    if (!choices.length) return card("暂无辖城");
+    const selector=node("select");
+    selector.setAttribute("aria-label","查看民怨");
+    for (const c of choices) selector.append(new Option(cityNameV2(world,c.key)+"　民怨 "+(c.unrest||0)+" · 治安 "+c.publicOrder,c.key));
+    if (choices.some(c=>c.key===preferred)) selector.value=preferred;
+    const detail=node("div",null,"unrest-detail");
+    const refresh=()=>{
+      const c=state.cities[selector.value];
+      const risk=grievance(state,c);
+      const status=risk.hold || (c.warnedUnrest!=null ? "已预警 · 距可起义尚有 "+Math.max(0,c.warnedUnrest+6-state.turn)+" 旬" : "民怨达 45 预警");
+      const bar=node("progress");
+      bar.max=100;
+      bar.value=risk.current;
+      bar.setAttribute("aria-label","民怨 "+risk.current);
+      const issue=canAid(state,c);
+      const aid=button("赈济 · 12 钱 18 粮","aid-"+c.key,
+        ()=>mutate(s=>relieveTown(world,s,c.key),cityNameV2(world,c.key)+"已赈济。民怨最多降低 32。"));
+      aid.disabled=Boolean(issue);
+      detail.replaceChildren(node("strong",status),bar,
+        desc("民怨 "+risk.current+" → "+(risk.hold==="按新郡接管处理" ? "另计" : risk.predicted)+"　按当前条件估算月结，含治安变化前的各项影响。"),
+        desc(risk.rows.map(([k,n])=>k+" "+signed(n)).join("　")),
+        group(aid,button("定位","unrest-map",()=>leave(api.locate,c.key))),
+        desc(issue || "亲令直接扣国库，民怨 −32、治安 +12、城粮 +10。同城三旬内不可重复。"));
+    };
+    selector.onchange=refresh;
+    refresh();
+    const more=node("details");
+    more.append(node("summary","起义、接管与重臣自立有何区别？"),
+      desc("普通辖城按月积累民怨。达 45 预警，满六旬且民怨达 80 并未受围，守军易帜。降到 45 以下解除预警。"),
+      desc("新占城按接管协议计算压力。未落实每月 +11，治安低于 52 时 +19。达 52 预警，满六旬且压力达 92 时可能自立。"),
+      desc("在职官员忠诚低于 45，预警满六旬仍未恢复，掌城主官权望达 40 或当地治安低于 50，可能携城自立。其他人可能投敌。围城期间暂缓。"));
+    return card("民怨与起义　"+choices.filter(c=>c.warnedUnrest!=null).length+" 城预警",selector,detail,more);
+  }
+
+  function people(state, preferred) {
+    content.append(unrest(state,preferred));
     const f=state.factions[state.player];
     const census=nationalCensus(state);
     const eco=estimateFactionEconomy(state,state.player);
@@ -95,7 +134,9 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
           +" · 已执行 "+(state.turn-p.since+1)+" 旬" : "首旬将有新的情报。"),
         ...(courier ? [desc("调防　"+state.officers[courier.officerKey].name+"赴"+cityNameV2(world,courier.toCity)+"，尚需 "+courier.etaDekads+" 旬")] : []),
         ...(memory ? [desc("对我方的记忆　"+memory.cause+" · "+formatCalendar(state.year,memory.turn).short)] : []),
-        ...(intent?.source==="model" && intent.reason ? [desc("使者转述　"+intent.reason)] : []),
+        ...(intent?.reason ? [desc((intent.source==="model"?"使者转述　":"自主研判　")+intent.reason)] : []),
+        ...(p?.support ? [desc("合兵准备　"+cityNameV2(world,p.base)+"、"+cityNameV2(world,p.support))] : []),
+        ...(p?.action ? [desc("本旬调度　"+p.action)] : []),
         group(...terms,button("修好 · 20 钱","gift-"+k,()=>mutate(s=>repairTies(world,s,k),"使者已交付礼金，信任提高 20。")))));
     }
   }
@@ -123,5 +164,5 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
       desc("褒奖提高本人忠诚 18、在朝亲族 4。异派功高者可能不满。免职使其失去职权和所领军团，忠诚降低 9。"),
       group(button("任免百官","appointments",()=>leave(api.offices)),button("指定继任者","inherit",()=>select("journal")))));
   }
-  return { people, rivals, house, goals, reset };
+  return { people, rivals, house, goals, reset, unrest };
 }

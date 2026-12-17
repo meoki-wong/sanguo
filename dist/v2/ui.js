@@ -40,6 +40,7 @@ import {
   tacticalStanceBonus, trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "./engine.js";
 import { importCouncilSave, quarterlyBackupSlot } from "./save-migration.js";
+import { recruitmentOffice, defenseNeed } from "./prefectures.js";
 import { renderCommand } from "./command.js";
 import { assessExpedition } from "./expedition.js";
 import { renderBattleScene } from "../battle-scene.js";
@@ -824,6 +825,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         && (state.factions[state.player]?.treasury ?? 0) >= 18 && (state.factions[state.player]?.grain ?? 0) >= 12;
       const tier = cityTierInfo(city);
       const orderVal = Number.isFinite(city.publicOrder) ? city.publicOrder : 78;
+      const staff = state.council && recruitmentOffice(state,city);
+      const staffing = state.council?.officialLevy===false ? "官员征募已关闭" : staff ?
+        staff.name + " · 防务目标 "+defenseNeed(world,state,city,staff.directive).goal+" 人" : "任命太守、守将或州牧可委任征募";
       const treasury = state.factions[state.player]?.treasury ?? 0;
       const con = city.construction;
       const conDef = con ? CITY_BUILDINGS_V4[con.trackId] : null;
@@ -835,7 +839,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <span class="v2-badge">${esc(tier.title)} (${tier.totalDev}/20)</span>
           </div>
           <div class="v2-stat-box">
-            <small>公共秩序 (${orderVal}/100${orderVal < 30 ? " · ⚠️ 恐生民变" : ""})</small>
+            <small>治安 ${orderVal}/100 · 民怨 ${city.unrest||0}/100</small>
+            <button type="button" class="v2-btn quiet" id="city-unrest">查民情与赈济</button>
+            <small>${esc(staffing)}</small>
             <div class="v2-bar order"><i style="width:${orderVal}%"></i></div>
           </div>
           ${con && conDef ? `
@@ -1070,14 +1076,14 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         <div data-city-section="人事" class="v2-card">
           <div class="v2-card-head"><h3>官职与调防</h3></div>
           <div class="v2-field">
-            <label>太守（加成月度钱粮/征兵）</label>
+            <label>太守（增收、征募与赈济）</label>
             <select class="v2-select" id="city-set-gov">
               <option value="">-- 虚位 --</option>
               ${idlePool.slice().sort((a, b) => b.governance - a.governance).map((o) => `<option value="${esc(o.key)}" ${city.governor === o.key ? "selected" : ""}>${esc(o.name)}（政${o.governance} 统${o.command}）</option>`).join("")}
             </select>
           </div>
           <div class="v2-field">
-            <label>守将（加成守城与野战迎击）</label>
+            <label>守将（防守、迎击与补兵）</label>
             <select class="v2-select" id="city-set-cmd">
               <option value="">-- 虚位 --</option>
               ${idlePool.slice().sort((a, b) => b.command - a.command).map((o) => `<option value="${esc(o.key)}" ${city.commander === o.key ? "selected" : ""}>${esc(o.name)}（统${o.command} 武${o.might}）</option>`).join("")}
@@ -1472,6 +1478,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     $("btn-city-recruit-emergency")?.addEventListener("click", () => {
       applyCommand((s) => recruitCityTroops(world, s, cityKey, { mode: "emergency" }));
     });
+    $("city-unrest")?.addEventListener("click",()=>openNational("people",cityKey));
     $("btn-city-drill")?.addEventListener("click", () => {
       const ok = applyCommand((s) => drillCityTroops(world, s, cityKey));
       if (ok) sound?.play?.("horn");
@@ -1868,7 +1875,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
                     </div>
                     <span class="v2-badge">${unlocked ? (holderKey ? "已拜官" : "虚位") : "未解锁"}</span>
                   </div>
-                  <div class="v2-muted" style="font-size:0.74rem">${esc(def.auraSummary)}</div>
+                  <div class="v2-muted" style="font-size:0.74rem">${esc(def.auraSummary)}${def.id==="grand_general"?" 任命后可按防务缺口统筹征兵，受方略与人数上限约束。":def.id==="imperial_censor"?" 任命后可动用民政额度赈济。":""}</div>
                   ${unlocked ? `
                     <select class="v2-select" data-appoint-office="${esc(def.id)}">
                       <option value="">-- 虚位以待 --</option>
@@ -2266,7 +2273,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <h3>委任州牧</h3>
             <span class="v2-badge">${regions.filter((r) => r.officerObj).length}/${regions.length} 州已设牧</span>
           </div>
-          <p class="v2-muted">州牧按月统筹辖区建设、治安和兵役。颁布国策后与重臣共用民政额度。</p>
+          <p class="v2-muted">任命即委任补官、赈济、建设、操练和州内驰援。官员征募由方略开关控制。三种施政方针决定优先级。州牧留备与国库留存取较高值。</p>
           <div style="display:flex;flex-direction:column;gap:0.55rem">
             ${regions.map((r) => {
               const curDir = r.governorRec?.directive || "balanced";
@@ -2286,7 +2293,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
                       ${govOfficers.map((o) => `<option value="${esc(o.key)}" ${r.officerObj?.key === o.key ? "selected" : ""}>州牧：${esc(o.name)}（政${o.governance} 统${o.command}）</option>`).join("")}
                     </select>
                     <select class="v2-select" data-region-reserve="${esc(r.region)}" ${r.officerObj ? "" : "disabled"} style="max-width:130px">
-                      ${[40, 60, 120].map((v) => `<option value="${v}" ${curReserve === v ? "selected" : ""}>留备 ${v} 钱</option>`).join("")}
+                      ${[0, 40, 60, 120].map((v) => `<option value="${v}" ${curReserve === v ? "selected" : ""}>留备 ${v} 钱</option>`).join("")}
                     </select>
                   </div>
                   <div class="v2-chip-grid">
@@ -2428,7 +2435,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           const [reg, dir] = btn.dataset.regionDir.split(":");
           const curState = getState();
           const curRec = curState.governors?.[reg];
-          const offKey = curRec?.officer || govOfficers[0]?.key || null;
+          const offKey = curRec?.officer || null;
           if (!offKey) {
             showTicker("请先为该州择定一位州牧");
             return;
