@@ -1,3 +1,6 @@
+import {captureCrown} from "./crown.js";
+import {beginRealm,finishRealm,validRealm,openRealm} from "./realm.js";
+import {fieldView} from "./recon.js";
 import { settleBattles } from "./aftermath.js";
 import { settleHouse } from "./house.js";
 import { musterTarget, recordBorderChanges, remember, reviewStrategies, trust } from "./strategy.js";
@@ -257,7 +260,7 @@ function assignInitialCityStats(world, era, cityKey, owner) {
   };
 }
 
-export function createGameV2(world, year, playerFaction, { difficulty = "standard", council = false } = {}) {
+export function createGameV2(world, year, playerFaction, { difficulty = "standard", council = false, shanhe = false, seed = 0 } = {}) {
   const era = eraByYearV2(world, year);
   const player = era.factions.some((f) => f.key === playerFaction) ? playerFaction : era.factions[0].key;
   const diff = DIFFICULTY_MODES[difficulty] ? difficulty : "standard";
@@ -401,7 +404,7 @@ export function createGameV2(world, year, playerFaction, { difficulty = "standar
   spawnWanderingHeroes(world, state, []);
   refreshCabinetInbox(world, state);
   recordHistorySnapshot(world, state);
-  return council ? enableCouncil(state) : state;
+  return shanhe ? openRealm(world,enableCouncil(state),"sovereign","balance",seed) : council ? enableCouncil(state) : state;
 }
 
 export function smartAutoDispatch(world, state, opts) {
@@ -986,7 +989,8 @@ function attemptCaptureOrReturn(state, offKey, victorFaction, cityKey, bonusProb
   const fallCities = Object.values(state.cities).filter((c) => c.owner === off.faction);
   const prob = clamp(0.14 + bonusProb + (fallCities.length === 0 ? 0.35 : 0), 0.1, 0.75);
   const roll = ((hashStr(`${state.turn}:${offKey}:${victorFaction}`) % 100) / 100);
-  if (victorFaction === state.player && roll < prob && off.name !== state.factions[off.faction]?.name) {
+  if(captureCrown(state,off,victorFaction,prob,events))return;
+  if (victorFaction === state.player && roll < prob && state.council?.realm?.nations[off.faction]?.ruler!==off.key && off.name !== state.factions[off.faction]?.name) {
     off.armyId = null;
     off.city = null;
     off.transferringTo = null;
@@ -1743,6 +1747,7 @@ function planAiDekad(world, state, events) {
     const ownedCities = Object.values(state.cities).filter((c) => c.owner === fk);
     if (!ownedCities.length) continue;
     const pers = aiPersonalityFor(fk);
+    const view=fieldView(state,fk);
     const strategy = state.council?.plans?.[fk];
     const posture = state.council?.rivals[fk]?.choice;
     const intent = posture === "reserve" ? .84 : posture === "bargain" ? .92 : posture === "pressure" ? 1.07 : 1;
@@ -1889,7 +1894,7 @@ function planAiDekad(world, state, events) {
         break;
       }
     }
-    if (dispatchedThisTurn || strategy?.kind === "recover" || strategy?.kind === "relieve") continue;
+    if (dispatchedThisTurn || strategy?.standDown || strategy?.kind === "recover" || strategy?.kind === "relieve") continue;
 
     // 3. Compare viable expeditions after accounting for defended cities and marching supply.
     let bestAttack = null;
@@ -1902,12 +1907,12 @@ function planAiDekad(world, state, events) {
         const target = state.cities[nbKey];
         if (!target || !isHostileV2(state, fk, target.owner)) continue;
         if (state.sieges[target.key] || myArmies.some((army) => army.targetCity === target.key && army.stance !== "retreat")) continue;
-        if (state.council && columnsAgainst(state,target.key).some(a=>a.faction!==fk
+        if (state.council && columnsAgainst(view,target.key).some(a=>a.faction!==fk
           && activeTreaty(state,fk,a.faction)?.kind!=="alliance")) continue;
         const keep = state.council ? defensiveFloor(world,state,c,target.key) : expeditionGarrison(state,c);
         const troops = Math.min(strategy?.target===target.key?5900:3400, Math.round((c.troops - keep) * .83));
         if (troops < MIN_DISPATCH_TROOPS) continue;
-        const plan = assessExpedition(world, state, { from: c.key, to: target.key, troops, troopType: c.troopType,
+        const plan = assessExpedition(world, view, { from: c.key, to: target.key, troops, troopType: c.troopType,
           officer: off, formation: pers.formation, initiative: aggMult });
         if (!plan.ready) {
           if (strategy && myArmies.length+2<=maxAiArmies && plan.forecast.ok && plan.advantage>=.43
@@ -1920,7 +1925,7 @@ function planAiDekad(world, state, events) {
         }
         const score = plan.advantage - plan.forecast.dekads * .025 + (strategy?.target === target.key ? .55 : 0)
           - trust(state, fk, target.owner) / 150
-          + (target.owner === state.player && state.coalitionAlertLevel > 0 ? .1 : 0);
+          + (!state.council?.realm && target.owner === state.player && state.coalitionAlertLevel > 0 ? .1 : 0);
         if (!bestAttack || score > bestAttack.score) {
           bestAttack = { from: c, to: target, off, score, troops, forecast: plan.forecast };
         }
@@ -1934,7 +1939,7 @@ function planAiDekad(world, state, events) {
       if (candidates.length < 2) continue;
       const pair = candidates.sort((a,b)=>b.advantage-a.advantage).slice(0,2);
       if (Math.abs(pair[0].forecast.dekads-pair[1].forecast.dekads)>2) continue;
-      const plans = pair.map(({from,to,off,troops},i)=>assessExpedition(world,state,{
+      const plans = pair.map(({from,to,off,troops},i)=>assessExpedition(world,view,{
         from:from.key,to:to.key,troops,officer:off,troopType:from.troopType,formation:pers.formation,
         initiative:aggMult,jointTroops:pair[1-i].troops
       }));
@@ -2032,6 +2037,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
   tickCityConstructions(world, next, events);
   tickSpiesDekad(world, next, events);
 
+  beginRealm(world,next);
   if (!skipAi) {
     setCouncilRivals(next, rivalOrders, world);
     reviewStrategies(world, next, events);
@@ -2453,6 +2459,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
   if (next.council) tickCityRecruitment(world, next, events);
   settleCouncilStory(world, next, events);
   if(next.council)for(const c of Object.values(next.cities))reduceGroups(c);
+  finishRealm(world,next,state,events,!skipAi);
   closeAccounts(next, state, journal);
   evaluateCampaignMissions(world, next, events);
   checkOutcome(next);
@@ -2578,7 +2585,7 @@ export function deserializeStateV2(world, raw) {
     || ![lot.amount, lot.cap, lot.training, lot.remaining, lot.orderedAt].every(Number.isSafeInteger)
     || lot.amount < 1 || lot.amount > lot.cap || lot.training < 0 || lot.training > 100 || lot.remaining < 1 || lot.remaining > (lot.mode==="household"?4:lot.mode==="farm"?5:3)
     || lot.orderedAt < 0 || lot.orderedAt > parsed.turn))) throw new Error("存档的征募记录无效。");
-  if (!validateCouncil(parsed)||!validDynasty(parsed)) throw new Error("存档的全国预算、军报或战后治理资料无效。");
+  if (!validateCouncil(parsed)||!validDynasty(parsed)||!validRealm(parsed)) throw new Error("存档的全国预算、军报或战后治理资料无效。");
   const restored = ensureV8State(ensurePhase2State(parsed));
   for (const ck of Object.keys(restored.cities || {})) {
     if (!restored.cities[ck].region) {

@@ -1,3 +1,4 @@
+import {observable} from "./recon.js";
 import {sighting} from "./signals.js";
 import {hinterland} from "./terrain-details.js";
 import { landscape } from "./landscape.js";
@@ -539,7 +540,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     const activeIds = new Set();
     const placedBoxes = mapExclusions.slice();
     for (const army of state.armies || []) {
-      if (army.troops <= 0) continue;
+      if (army.troops <= 0 || !observable(state,state.player,army)) continue;
       activeIds.add(army.id);
       let pin = armyPins.get(army.id);
       if (!pin) {
@@ -740,8 +741,9 @@ export function createMapV2(world, stage, callbacks = {}) {
         pin.btn.style.transform = tf;
         pin.lastTransform = tf;
       }
-      pin.btn.dataset.rank = state.emperorCity === c.key || city.level >= 3 || city.troops >= 3000 ? "seat"
-        : city.level >= 2 || city.troops >= 1900 ? "town" : "village";
+      const seen=sighting(state,state.player,city);
+      pin.btn.dataset.rank = state.emperorCity === c.key || city.level >= 3 || seen.number >= 3000 ? "seat"
+        : city.level >= 2 || seen.number >= 1900 ? "town" : "village";
       pin.dot.style.backgroundColor = factionColor(city.owner);
       pin.btn.dataset.own = String(city.owner === state.player);
       pin.btn.dataset.active = String(selectedCity === c.key);
@@ -771,9 +773,8 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
 
       const tSpec = TROOP_TYPES[city.troopType] || TROOP_TYPES.infantry;
-      const trapIcon = city.trap && DEFENSE_TRAPS[city.trap.id] ? DEFENSE_TRAPS[city.trap.id].icon : "";
-      const seen=sighting(state,state.player,city);
-      const kText=(seen.exact?"":"约")+(seen.number>=1000?(seen.number/1000).toFixed(1)+"k":String(seen.number));
+      const trapIcon = (!state.council?.realm||seen.exact)&&city.trap && DEFENSE_TRAPS[city.trap.id] ? DEFENSE_TRAPS[city.trap.id].icon : "";
+      const kText=seen.at===null?"未明":(seen.exact?"":"约")+(seen.number>=1000?(seen.number/1000).toFixed(1)+"k":String(seen.number));
       if (overlayMode === "troops" || selectedCity === c.key || besieged || camera.zoom >= 1.38) {
         pin.meta.textContent = (trapIcon ? "伏 " : "") + kText;
       } else {
@@ -781,7 +782,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
 
       occupied.push([px - 10, py - 10, px + 10, py + 10]);
-      entries.push({ c, city, pin, px, py, besieged });
+      entries.push({ c, city, pin, px, py, besieged, seen });
     }
 
     // Clip the invisible tap surface at the perpendicular bisector between neighbours.
@@ -814,7 +815,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     const strategic = camera.zoom < 1.15 && overlayMode === "standard";
     const labeledOwners = new Set();
     if (strategic) entries.sort((a, b) => Number(b.c.key === selectedCity) - Number(a.c.key === selectedCity)
-      || b.city.troops - a.city.troops);
+      || b.seen.number - a.seen.number);
     for (const item of entries) {
       const { c, city, pin, px, py } = item;
       const anchor = strategic && !labeledOwners.has(city.owner) && c.key !== selectedCity;
@@ -1020,7 +1021,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     paintTraffic(ctx,state,z,fit.scale,overlayMode,interpolatedArmyPos);
     // Dynamic army supply & movement arrows
     for (const army of state.armies || []) {
-      if (army.troops <= 0) continue;
+      if (army.troops <= 0 || !observable(state,state.player,army)) continue;
       const showSupply = overlayMode === "supply" || selectedArmyId === army.id;
       if (showSupply && (army.faction === state.player || selectedArmyId === army.id)) {
         const depotPos = cityPositions.get(army.depot);

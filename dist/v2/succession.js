@@ -56,7 +56,7 @@ function accession(s,events,reason){
   const candidates=members(s).filter(o=>o.key!==r.ruler&&!o.armyId&&!o.transferringTo&&o.city&&s.cities[o.city].owner===s.player);
   const named=candidates.find(o=>o.key===r.heir&&o.loyalty>=60);
   const heir=named||candidates.sort((a,b)=>b.merit-a.merit||b.loyalty-a.loyalty||b.governance-a.governance)[0];
-  if(!heir){d.health=10;report(s,events,"caretaker",provinces(s)[0].key,"无合适继任者，中书代政一年。",true);return;}
+  if(!heir){d.age=Math.min(d.age,80);d.health=10;report(s,events,"caretaker",provinces(s)[0].key,"无合适继任者，中书代政一年。",true);return;}
   if(old&&!old.armyId&&!old.capturedBy&&!old.transferringTo){
     stripOffices(s,old.key);old.retired=true;old.city=null;
   }
@@ -64,7 +64,7 @@ function accession(s,events,reason){
   if(!named)for(const o of candidates)if(o!==heir)o.loyalty=Math.max(0,o.loyalty-8);
   d.legitimacy=clamp(d.legitimacy+(named?6:-18),0,100);
   r.ruler=heir.key;r.heir=null;r.generation++;r.stable=0;r.handedAt=s.turn;
-  d.generation=r.generation;d.age=heir.born!=null?Math.max(18,s.year+Math.floor(s.turn/36)-heir.born):32;
+  d.generation=r.generation;d.age=heir.born!=null?Math.max(18,s.year+Math.floor(s.turn/36)-heir.born):heir.birthEstimate!=null?s.year+Math.floor(s.turn/36)-heir.birthEstimate:32;
   d.health=90;
   report(s,events,"dynasty",heir.city,name+reason+"，"+(named?"储君":"群臣推举")+heir.name+"继位。"+(named?"正统 +6。":"未有可即位储君，正统 −18，诸臣忠诚 −8。"),true);
 }

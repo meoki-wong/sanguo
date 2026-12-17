@@ -1,3 +1,4 @@
+import {fieldView,compareFronts} from "./recon.js";
 import {sighting,theatreScore} from "./signals.js";
 import { threatsTo, targetValue } from "./general-staff.js";
 import { canAid, payAid } from "./unrest.js";
@@ -87,22 +88,24 @@ export function reviewStrategies(world, state, events) {
       && (strength[leader] >= Math.max(size * 1.6,15) || trust(state,fk,leader) <= -24);
     const retain = last && state.turn < last.since + 12;
     const objective=state.council.coalitions?.[fk];
+    const view=fieldView(state,fk);
     const opportunities = [];
     for (const base of here) {
       for (const key of cityByKey(world, base.key).links) {
-        const target = state.cities[key];
+        const target = view.cities[key];
         if (!target || !isHostileV2(state,fk,target.owner)) continue;
         const seen=sighting(state,fk,target);
-        const score = theatreBias(fk,target)+theatreScore(world,state,fk,target)+targetValue(world,state,base,target) + base.troops - seen.number - target.wall * .6 - trust(state,fk,target.owner) * 20
+        const score = theatreBias(fk,target)+theatreScore(world,view,fk,target)+targetValue(world,view,base,target) + base.troops - seen.number - target.wall * .6 - trust(state,fk,target.owner) * 20
           + (objective?.until>=state.turn&&objective.enemy===target.owner?3800:0)
-          + (strength[target.owner]===1?1300:0) + Math.min(900,(state.factions[target.owner]?.fatigue||0)*15)
+          + (state.council.realm?.nations[target.owner]?.regent?520:0)
+          + (strength[target.owner]===1?1300:0) + (state.council.realm?0:Math.min(900,(state.factions[target.owner]?.fatigue||0)*15))
           + (enemy && target.owner === leader ? 1300 : 0) + (retain && last.target === key ? 1800 : 0)
           + (aim?.focus === target.owner ? 1100 : 0) + (base.commander ? 280 : 0);
         opportunities.push({ base, target, score });
       }
     }
-    const best = opportunities.sort((a,b) => b.score - a.score)[0];
-    const needsMen = best && best.base.troops < 1.6 * sighting(state,fk,best.target).number + 650;
+    const best = state.council.realm?compareFronts(world,view,fk,opportunities):opportunities.sort((a,b) => b.score - a.score)[0];
+    const needsMen = best && (best.hold||best.base.troops < 1.6 * sighting(state,fk,best.target).number + 650);
     const kind = siege ? "relieve" : recover ? "recover" : !best ? "trade" : enemy && best.target.owner === leader
       ? "balance" : needsMen ? "muster" : "march";
     const reason = siege ? (danger.siege ? "辖城被围" : "敌军逼近，预计缺 "+danger.shortage+" 人") : short ? "粮道被截" : tired ? (fac.regroup ? "失地整军" : "久战民疲")
@@ -110,12 +113,12 @@ export function reviewStrategies(world, state, events) {
         : trust(state,fk,best.target.owner) < -15 ? "报复旧怨" : needsMen ? "前军尚弱" : "边郡可取";
     const target = siege?.key || trouble?.key || best?.target.key || null;
     const same = last?.kind === kind && last.target === target;
-    plans[fk] = { kind, reason, target, base: best?.base.key || null, since: same ? last.since : state.turn,
+    plans[fk] = { kind, reason, target, ...(best?.hold||view.council.realm?.nations[fk]?.regent&&fac.grain<160?{standDown:true}:{}), base: best?.base.key || null, since: same ? last.since : state.turn,
       before: same ? last.before : last?.kind || null, enemy: danger?.enemy ?? best?.target.owner ?? null };
     fac.law = recover || here.some(c => c.publicOrder < 55) ? "relief" : fac.grain < 75 ? "transport" : "ordinary";
     if (!state.turn || state.turn % 3) continue;
     if (trouble && !canAid(state,trouble)) payAid(state,trouble);
-    if (enemy && !siege && (aim?.choice === "bargain" || strength[leader] >= size * 2)) negotiate(state, fk, leader, strength, events);
+    if (!state.council.realm && enemy && !siege && (aim?.choice === "bargain" || strength[leader] >= size * 2)) negotiate(state, fk, leader, strength, events);
     // A campaign can prepare an independent second approach. Both cities need
     // their own command, upkeep and training. The expedition check still decides.
     if (!recover && !siege && best) {
@@ -131,6 +134,6 @@ export function musterTarget(state, fk) {
   const plan = state.council?.plans?.[fk];
   if (!plan || !["balance","muster","march"].includes(plan.kind)) return null;
   const base = state.cities[plan.base];
-  if (!base || base.owner !== fk || base.troops >= Math.min(6500,Math.max(2900,(state.cities[plan.target]?.troops||0)*1.9+750)) || state.sieges[plan.base]) return null;
+  if (!base || base.owner !== fk || base.troops >= Math.min(6500,Math.max(2900,(state.cities[plan.target]?sighting(state,fk,state.cities[plan.target]).number:0)*1.9+750)) || state.sieges[plan.base]) return null;
   return base;
 }

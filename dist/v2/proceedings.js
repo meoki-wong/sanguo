@@ -1,3 +1,4 @@
+import {sighting} from "./signals.js";
 import {character,decree} from "./regency.js";
 import { canAid, grievance, relieveTown } from "./unrest.js";
 import { nationalCensus, changeLaw, civilLaws, resettleVeterans } from "./households.js";
@@ -120,11 +121,13 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
     const entries = Object.keys(state.factions).filter(k=>k!==state.player && Object.values(state.cities).some(c=>c.owner===k))
       .sort((a,b)=>trust(state,a,state.player)-trust(state,b,state.player));
     for (const k of entries) {
-      const p=state.council.plans?.[k];
+      const plan=state.council.plans?.[k];
+      const known=!state.council.realm||plan?.base&&sighting(state,state.player,state.cities[plan.base]).exact;
+      const p=known?plan:null;
       const memory=state.council.relations?.[k]?.[state.player];
       const treaty=activeTreaty(state,state.player,k);
-      const intent=state.council.rivals[k];
-      const courier=state.officerTransfers.find(t => state.officers[t.officerKey]?.faction===k);
+      const intent=known?state.council.rivals[k]:null;
+      const courier=known&&state.officerTransfers.find(t => state.officers[t.officerKey]?.faction===k);
       const condition = treaty ? (treaty.kind==="truce"?"停战":"同盟")+"余 "+(treaty.expires-state.turn)+" 旬" : "无约";
       const terms=["truce","alliance"].filter(kind=>!treaty||kind==="alliance"&&treaty.kind==="truce").map(kind=>
         button(kind==="truce"?"停战 · 15 钱":"结盟 · 28 钱",kind+"-"+k,
@@ -132,7 +135,7 @@ export function proceedings(world, { content, desc, group, card, button, mutate,
       content.append(card(state.factions[k].name+"　"+condition+"　信任 "+signed(memory?.trust??0),
         desc(p ? (p.before && p.before!==p.kind ? intentions[p.before]+" → ":"")+intentions[p.kind]+" · "+p.reason
           +(p.target && !["recover","trade"].includes(p.kind) ? " · "+cityNameV2(world,p.target)+"方向" : "")
-          +" · 已执行 "+(state.turn-p.since+1)+" 旬" : "首旬将有新的情报。"),
+          +" · 已执行 "+(state.turn-p.since+1)+" 旬" : state.council.realm?"军议未明，可遣斥候侦察边城。":"首旬将有新的情报。"),
         ...(courier ? [desc("调防　"+state.officers[courier.officerKey].name+"赴"+cityNameV2(world,courier.toCity)+"，尚需 "+courier.etaDekads+" 旬")] : []),
         ...(memory ? [desc("对我方的记忆　"+memory.cause+" · "+formatCalendar(state.year,memory.turn).short)] : []),
         ...(intent?.reason ? [desc((intent.source==="model"?"使者转述　":"自主研判　")+intent.reason)] : []),

@@ -1,3 +1,4 @@
+import {transferCrown} from "./crown.js";
 import { localIntent } from "./general-staff.js";
 import { progress, workOnDikes } from "./chapters.js";
 import { population } from "./households.js";
@@ -490,7 +491,7 @@ export function councilYield(state, key) {
 
 export function pickCouncilHeir(state, key) {
   const person = state.officers[key];
-  if (!state.council || person?.faction !== state.player || person.capturedBy || state.council.rule.ruler === key) {
+  if (!state.council || person?.faction !== state.player || person.capturedBy || person.retired || state.council.rule.ruler === key) {
     throw new Error("请指定本方可接任的官员。");
   }
   return { ...state, council: { ...state.council, rule: { ...state.council.rule, heir: key } } };
@@ -499,11 +500,18 @@ export function pickCouncilHeir(state, key) {
 export function handOverCouncil(world, state) {
   const data = state.council;
   const person = state.officers[data?.rule.heir];
+  if(data?.realm?.nations[state.player]?.captive||state.outcome!=="ongoing")throw Error("君主未归或战局已结束，不能交班。");
+  if(data?.realm&&(person?.armyId||person?.transferringTo||person?.retired||state.cities[person?.city]?.owner!==state.player))throw Error("请先让储君回到境内。");
   if (!data || data.rule.stable < 3 || person?.faction !== state.player || person.capturedBy || person.loyalty < 60
     || state.turn - (data.rule.handedAt ?? 0) < 9) throw new Error("须保持三个月安定，并指定忠诚达 60 的本方继任者。");
   const next = structuredClone(state);
   acclaimHeir(next, person);
   next.council.rule = { generation: data.rule.generation + 1, ruler: person.key, heir: null, stable: 0, handedAt: state.turn };
+  if(data.realm){
+    const a=next.council.realm.nations[state.player];
+    transferCrown(next,a,person.key);
+    if(a.dispute)report(next,null,"succession",held(next)[0].key,next.officers[a.dispute.claimant].name+"不服新君，须在九旬内处理。",true);
+  }
   const seat = held(next)[0].key;
   report(next, null, "council-handover", seat, person.name + "继任，原有军令、钱粮、州郡册任与条约一并交割。");
   return next;

@@ -1,3 +1,4 @@
+import {sovereignDesk} from "./realm-ui.js";
 import {dynastyDesk} from "./dynasty-desk.js";
 import {endings as reignTitles} from "./succession.js";
 import {dilemma,settleDilemma,assessment} from "./annals.js";
@@ -64,10 +65,11 @@ export function createCouncilDesk(world, api) {
   let comparison;
   const pages = proceedings(world,{ content, desc:(text)=>desc(text), group, card, button, mutate, select:(name)=>select(name), api, leave, node });
   const routesLabel = { ...reignTitles,chapter:"郡国立业", security: "江夏立足", conquest: "拓土立制", reunite: "重整疆土", handover: "交班守成" };
-  const select = (name,city) => { if(city)focusCity=city; pages.reset(); tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
+  const select = (name,city,section) => { if(city)focusCity=city; if(name==="dynasty"&&section)throne.reset(focusCity,section); pages.reset(); tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
   const desc = (text) => node("p", text, "national-copy");
 
   const imperial=imperialDesk(world,{content,desc,group,card,button,mutate,select,api,leave,node,rerender:render});
+  const cabinet=sovereignDesk(world,{content,desc,group,card,button,mutate,select,api,leave,node,render});
   const throne=dynastyDesk(world,{content,desc,group,card,button,mutate,select,api,leave,node,rerender:render});
   function mutate(action, status, then) {
     try {
@@ -80,7 +82,7 @@ export function createCouncilDesk(world, api) {
     }
   }
 
-  function open(pane = "brief", city) {
+  function open(pane = "brief", city, initial) {
     if (!dialog.open) {
       limitDraft = comparison = permissions = proposedRoute = undefined;
       expanded = false;
@@ -89,6 +91,7 @@ export function createCouncilDesk(world, api) {
     focusCity = city;
     imperial.reset(city);
     throne.reset(city);
+    cabinet.reset(city,initial);
     select(pane);
   }
 
@@ -369,13 +372,24 @@ export function createCouncilDesk(world, api) {
 
   function render() {
     const state = api.getState();
+    document.body.toggleAttribute("data-shanhe",!!state.council.realm);
     if (mobile) mobile.firstChild.textContent = "国策";
     const urgent = state.council.receipts.filter(({ urgent, seen }) => urgent && !seen).length;
     const field = state.year === 208 && state.player === "liu" && state.cities.jiangxia?.owner === state.player;
     callout.hidden = false;
     const choosingRoute = field && !state.council.route && !state.council.continued;
     callout.textContent = urgent ? "待决 " + urgent : choosingRoute ? "江夏 · 择定方略" : !state.council.policy ? "制定国策与委任" : councilPresets[state.council.policy.objective].label + " · 国策";
-    callout.onclick = () => { api.pause(); open(urgent ? "pending" : choosingRoute || state.council.policy ? "brief" : "policy"); };
+    if(!urgent&&!choosingRoute&&state.council.realm){
+      const x=state.council.realm.project;
+      callout.textContent=x?"国事 · 余 "+(x.end-state.turn)+" 旬":"本月国用";
+    }
+    callout.onclick=()=>{
+      api.pause();
+      if(urgent)open("pending");
+      else if(choosingRoute)open("brief");
+      else if(state.council.realm)open("realm",null,state.council.realm.project?"affairs":"budget");
+      else open(state.council.policy?"brief":"policy");
+    };
     if (!dialog.open) return;
     tabs.replaceChildren(...Object.entries({ brief:"国势",memorial:"奏议",policy:"方略",pending:"待决",campaign:"战役",fronts:"战区", people:"民生",house:"群臣",rivals:"诸侯",embassies:"盟约",journal:"纪事",model:"模型" })
       .map(([key, label]) => {
@@ -384,7 +398,8 @@ export function createCouncilDesk(world, api) {
         return control;
       }));
     content.replaceChildren();
-    if(tab==="dynasty")throne.dynasty(state);
+    if(tab==="realm")cabinet.decisions(state);
+    else if(tab==="dynasty")throne.dynasty(state);
     else if (tab === "model") {
       content.append(api.model());
       const sources = Object.entries(state.council.rivals).filter(([, aim]) => aim.through > state.turn);
@@ -399,7 +414,7 @@ export function createCouncilDesk(world, api) {
         group(...item.choices.map((txt,i)=>button(txt,"annal-"+i,()=>mutate(s=>settleDilemma(world,s,i),"诏令已颁，见纪事。"))))));
     }
     dialog.dataset.page=tab;
-    dialog.querySelector("#national-title").textContent=tab==="dynasty"?"中书台　·　天下大政":"全国统筹";
+    dialog.querySelector("#national-title").textContent=tab==="realm"?"山河与人心　·　御前":tab==="dynasty"?"中书台　·　天下大政":"全国统筹";
   }
 
   dialog.querySelector("[data-national-close]").onclick = () => dialog.close();

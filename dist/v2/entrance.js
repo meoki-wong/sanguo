@@ -1,4 +1,6 @@
 import { DIFFICULTY_MODES, factionColor, formatCalendar } from "./constants.js";
+import {openRealm} from "./realm.js";
+import {doctrines,regimes} from "./dynasty.js";
 import { createGameV2 } from "./engine.js";
 import { chapter, prologues } from "./chapters.js";
 import { heroPortraitUrl } from "./portraits.js";
@@ -37,6 +39,7 @@ export function mountEntrance(world,api) {
   const sound = api.sound;
   let year = 208, side = "liu", difficulty = "standard";
   let live = api.saved;
+  let governing="sovereign",aim="balance";
   const message = el("p","entry-status");
   message.setAttribute("role","status");
   const back = () => button("‹  返回","title-back",home,"entry-back");
@@ -62,13 +65,14 @@ export function mountEntrance(world,api) {
       nav.append(play);
     }
     nav.append(button("开启新局","entry-new",choose,live ? "" : "entry-main"),
+      button("荆襄一季","entry-sampler",sampler),
       button("江夏序章","entry-quick",()=>{
         if (live) { year=208; side="liu"; choose(); }
         else enter(createGameV2(world,208,"liu",{council:true}),"begin");
       }),button("载入战局","entry-restore",restore));
     const opts = el("div","entry-options");
     opts.append(button("游戏指南","entry-help",()=>help(0)),button("声音与设置","entry-settings",settings));
-    col.append(word,el("p","entry-tag","问 鼎 天 下　·　王 朝 兴 衰"),nav,opts);
+    col.append(word,el("p","entry-tag","山 河 与 人 心"),nav,opts);
     root.replaceChildren(col);
   }
 
@@ -118,8 +122,15 @@ export function mountEntrance(world,api) {
       el("strong","",fac.trait+"　"+game.council.initialCities+" 城"),
       el("p","",prologues[year]),el("h3","",goal.name),el("p","",goal.aim),
       el("small","",DIFFICULTY_MODES[difficulty].summary));
+    const authority=el("div","sh-setup");
+    authority.append(choice("执政","choose-mode",[...Object.entries(regimes),["classic","经典规则"]],governing,v=>{governing=v;choose();}),
+      choice("国家战略","choose-aim",Object.entries(doctrines).map(([key,v])=>[key,v[0]]),aim,v=>{aim=v;choose();}));
+    authority.lastChild.querySelector("select").disabled=governing==="classic";
+    const summary=el("small","sh-start-note",governing==="classic"?"采用原旬制规则，保留旧版委任与战役。":
+      ({sovereign:"百官治国，你定战和。",watch:"军府可择机开战。",personal:"暂停自动调度，由你亲自发令。",marshal:"战区与接管由你亲批。"}[governing])+doctrines[aim][4]);
+    blurb.append(authority,summary);
     const footer = el("footer");
-    footer.append(back(),el("small","",live ? "原战局将备份至「载入战局」" : "入局后点「大政」委任百官"),button("入主天下","entry-start",()=>enter(game,"begin"),"entry-main"));
+    footer.append(back(),el("small","",live ? "原战局将备份至「载入战局」" : "入局后点「朝议」看要事"),button("入主天下","entry-start",()=>enter(governing==="classic"?game:openRealm(world,game,governing,aim),"begin"),"entry-main"));
     message.textContent="";
     setup.append(controls,view,blurb,message,footer);
     root.replaceChildren(setup);
@@ -129,6 +140,20 @@ export function mountEntrance(world,api) {
     col.append(back(),el("h2","",title));
     root.replaceChildren(col);
     return col;
+  }
+  function sampler(){
+    const col=panel("荆襄一季");
+    col.append(el("small","","199 年　·　刘表　·　君主执政"),
+      el("p","","荆襄八城，北邻曹操。粮在你手上，边境能否安定，要看谁肯守约。"),
+      el("p","","百官已接管日常城务。由你决定要不要运粮、任哪位辅臣、把钱花在哪一件国事上。"),
+      el("p","","九旬后核对钱粮与疆土。可直接在原局继续。进度存于本机，换设备前请导出。"),
+      ...(live?[el("small","","当前战局会备份到「载入战局」。")]:[]),
+      button("接掌荆州","entry-sample-go",()=>{
+        const game=openRealm(world,createGameV2(world,199,"biao",{council:true}),"sovereign","commerce");
+        const f=game.factions.biao;
+        game.council.realm.prologue={cash:f.treasury,food:f.grain,seats:game.council.initialCities};
+        api.stats.hit("tour");enter(game,"begin");
+      },"entry-main"),message);
   }
   function restore() {
     const col = panel("载入战局");
@@ -149,6 +174,11 @@ export function mountEntrance(world,api) {
       } catch (e) {message.textContent="无法读取。请检查存档内容。";}
     }
     try {
+      for(const i of [0,1]){
+        const data=localStorage.getItem("jinglue-sanguo:realm:season:"+i);
+        if(!data)continue;
+        try{const record=JSON.parse(data);col.append(button("季度备份 · "+describe(record),"entry-season-"+i,()=>prepare(data)));}catch{}
+      }
       const recent=localStorage.getItem(api.previous);
       if (recent) col.append(button("上一次切换前的战局","entry-previous",()=>prepare(recent)));
       const slots=JSON.parse(localStorage.getItem("jinglue-sanguo:v6:slots") || "{}");
@@ -184,9 +214,10 @@ export function mountEntrance(world,api) {
     const col=panel("声音与设置");
     col.append(button("游戏声音　"+(sound.isMuted()?"关":"开"),"entry-sound",()=>{sound.toggle();settings()}),
       button("原声配乐　"+(sound.isBgmEnabled()?"开":"关"),"entry-music",()=>{if(sound.isMuted())sound.toggle();sound.toggleBgm();settings()}),
-      el("p","","选择记录后，仅在本机汇总开局、颁策、月结、战斗、结卷和异常次数。关闭即清除。"),
+      el("p","","自愿记录开局、委任、序章、月结、战斗、结卷、异常次数和近 120 次各类推进耗时。仅存本机，关闭即清除。导出不含战局、模型配置或身份信息。"),
       button("本机体验记录　"+(api.stats.active()?"开":"关"),"entry-stats",()=>{api.stats.toggle();settings()}),
       el("small","",api.stats.summary()));
+    if(api.stats.active())col.append(button("导出诊断摘要","entry-export-stats",api.stats.diagnostics));
   }
   root.oncancel=e=>{e.preventDefault();home()};
   root.addEventListener("click",e=>{if(e.target.closest("button"))sound.play("click")});

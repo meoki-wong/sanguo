@@ -1,5 +1,6 @@
 // Rebuild routes on a simulation change. The ambient loop only interpolates the visible convoy sprites.
 import {riverFleet} from "./terrain-details.js";
+import {observable} from "./recon.js";
 export function landscape(positions,edges,redraw) {
   const navy=new Image();
   navy.onload=redraw;
@@ -46,6 +47,24 @@ export function landscape(positions,edges,redraw) {
       ctx.drawImage(hosts,(i%2)*w+2,(i>>1)*h+2,w-4,h-4,-size*.5,-size*.85,size,size);
       ctx.restore();
     };
+    for(const trip of state.council?.realm?.cargo||[]){
+      if(![trip.seller,trip.buyer].includes(state.player))continue;
+      const a=positions.get(trip.from),b=positions.get(trip.to);
+      if(!a||!b)continue;
+      const fraction=Math.max(.12,1-(trip.due-state.turn)/(trip.rerouted?2:3));
+      const x=a[0]+fraction*(b[0]-a[0]),y=a[1]+fraction*(b[1]-a[1]);
+      ctx.save();
+      ctx.lineWidth=4*pixel;ctx.strokeStyle="#31261494";
+      ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();
+      ctx.setLineDash([6*pixel,4*pixel]);ctx.lineDashOffset=-t*8*pixel;
+      ctx.strokeStyle=trip.rerouted?"#ffab60":"#fae5a0";ctx.lineWidth=2*pixel;ctx.stroke();ctx.restore();
+      if(zoom>1||overlay==="supply"){
+        atlas(x,y,3,36,a[0]>b[0]);
+        ctx.save();ctx.fillStyle="#162821d9";ctx.fillRect(x-24*pixel,y+6*pixel,48*pixel,17*pixel);
+        ctx.font="600 "+12*pixel+"px serif";ctx.fillStyle="#ffe7a5";ctx.textAlign="center";
+        ctx.fillText(trip.size+" 石",x,y+19*pixel);ctx.restore();
+      }
+    }
     for (const [i,{a,b,type}] of routes.entries()) {
       const length = Math.hypot(b[0]-a[0],b[1]-a[1])/pixel;
       if (length<57 || (state.lowDetail&&type==="trade") || (type==="trade" && zoom<1.13 && scale<1)) continue;
@@ -69,7 +88,7 @@ export function landscape(positions,edges,redraw) {
       atlas(x-xOff*pixel,y+pixel*10,c.troopType==="cavalry"?1:0,Math.min(46,xOff+zoom*2),false);
     }
     for(const army of state.armies) {
-      if(army.troops<=0)continue;
+      if(army.troops<=0||!observable(state,state.player,army))continue;
       const pos=interpolate(army);
       if(!pos)continue;
       const left=positions.get(army.to)?.[0] < pos[0];

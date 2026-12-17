@@ -1,0 +1,131 @@
+/* 全国朝议 */
+.sh-budget{width:100%;border-collapse:collapse;font-size:.94rem;font-variant-numeric:tabular-nums}
+.sh-budget td{padding:7px 6px;border-bottom:1px solid #d4be8f20}
+.sh-budget td:not(:first-child){text-align:right}
+.sh-budget tr:first-child{color:#cab07d}
+.sh-budget tr:last-child{background:#294b3f;color:#f9da9e;font-weight:700}
+.sh-payments div{display:flex;justify-content:space-between;border-bottom:1px solid #d4be8f20;color:#dbd7c4;font:14px/2 system-ui}
+#tool-layers{display:none}
+.sh-intel{display:flex;justify-content:space-between;align-items:center;gap:6px;background:#12211d;border-left:2px solid #b3905b;font-size:.86rem;color:#e8d4a8;padding:4px 8px;margin-block:8px}
+.sh-intel button{min-height:44px;flex:none}
+body[data-shanhe] :is(.v2-pending-open,.v2-pending-dismiss,#strip-claim-mission,#toggle-flow,#cycle-speed,#advance-dekad){min-width:44px;min-height:44px}
+body[data-shanhe] .city-imperial button{min-height:44px}
+@media(max-width:780px),(max-height:520px){
+  body[data-shanhe] #tool-layers{display:block}
+  body[data-shanhe] #v2-map-tools{grid-template-columns:repeat(5,minmax(44px,1fr));width:min(92%,360px);gap:1px;background:#102523f2;border-color:#a48c60;padding:2px}
+  body[data-shanhe] #v2-map-tools button{min-height:44px;min-width:44px;padding:0;letter-spacing:0;font-size:14px}
+  body[data-shanhe] #v2-map-tools :is(#tool-fit,#tool-cities,#tool-layers,#tool-zoom-in,#tool-zoom-out){grid-row:2}
+  body[data-shanhe] #v2-map-tools #tool-layers[aria-expanded=false]~button[aria-pressed]{display:none}
+  body[data-shanhe] #v2-map-tools :is(#tool-layers[aria-expanded=true],button[aria-pressed=true]){background:#c8a267;color:#142422;border-radius:3px}
+  body[data-shanhe] #v2-map-tools:has(#tool-layers[aria-expanded=true]){z-index:85}
+  body[data-shanhe] #v2-stage .v2-pending-dock{top:116px}
+}
+@media(max-height:520px){
+  body[data-shanhe] #v2-map-tools{display:grid;width:280px}
+  body[data-shanhe] #v2-stage .v2-pending-dock{top:62px;left:10px;right:auto;max-width:44%;transform:none}
+}
+#entrance .entry-home #entry-sampler{color:#f6d9a1;background:linear-gradient(100deg,#23493ce6,#172e2ae8);border:1px solid #be9c63}
+#entrance .entry-leaf{max-height:94dvh;overflow:auto;overscroll-behavior:contain;padding:8px}
+#entrance .entry-leaf button{min-height:44px}
+@media(max-height:570px){#entrance .entry-home nav{max-height:88dvh;overflow:auto}}
+#entrance .sh-setup{display:grid;grid-template-columns:1fr 1.45fr;gap:12px;margin-top:18px;border-top:1px solid #d5b67c4a;padding-top:12px;color:#e7c894}
+#entrance .sh-start-note{display:block;line-height:1.5;margin-top:8px}
+#imperial-tools [data-desk=realm]{background:linear-gradient(155deg,#f2d393,#c19c5f);color:#253025;font-weight:700;letter-spacing:.18em}
+#imperial-tools [data-desk=dynasty]{background:#233931}
+#national-dialog[data-page=realm]{
+  width:min(58rem,96vw);border:1px solid #b39964;padding:0;max-height:95dvh;
+  background:linear-gradient(125deg,#1a302b,#0a1d1c);color:#ebdfc1;
+  box-shadow:0 22px 90px #030f10ab;border-radius:7px;
+}
+#national-dialog[data-page=realm] .national-shell{
+  grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
+  gap:8px;padding:14px;height:min(90dvh,780px);max-height:94dvh;
+}
+#national-dialog[data-page=realm] .national-tabs{display:none}
+#national-dialog[data-page=realm] .national-body{
+  grid-row:2;grid-column:1;display:flex;flex-direction:column;overflow:hidden;
+  padding:0;gap:0;align-content:initial;min-width:0;
+}
+#national-dialog[data-page=realm] .national-status{grid-row:3;grid-column:1;min-height:0}
+#national-dialog[data-page=realm] .national-status:empty{display:none}
+#national-dialog[data-page=realm] .v2-dialog-head{padding:0 4px 6px;align-items:center}
+#national-dialog[data-page=realm] .national-card{
+  background:#152d29;border:1px solid #ae975d47;border-radius:4px;align-content:start;
+  gap:10px;line-height:1.55;min-width:0
+}
+#national-dialog[data-page=realm] .national-copy{color:#c4cfc1;font-size:.91rem}
+#national-dialog[data-page=realm] .national-card strong{color:#efcd8f;font-weight:500}
+#national-dialog[data-page=realm] button{min-height:44px!important;padding:6px 13px;border-radius:3px;font-size:.94rem}
+#national-dialog[data-page=realm] :is(.primary,button[aria-pressed=true]){background:linear-gradient(#eacb90,#cda466);border-color:#edcf98;color:#1e2a24;text-shadow:none;font-weight:600}
+.sh-hero{padding:18px 24px;position:relative;isolation:isolate;overflow:hidden;border:1px solid #c5a67180;flex:none;
+  background:linear-gradient(90deg,#081c1a 2%,#0d211ed6 36%,#0d211e11 89%),url(../assets/mandate.webp) 20% 32%/cover;
+}
+.sh-hero img{position:absolute;right:0;top:0;height:100%;width:30%;max-width:230px;object-fit:cover;object-position:50% 24%;z-index:-1;mask-image:linear-gradient(90deg,transparent,black 45%)}
+.sh-hero small{color:#dbbc82;letter-spacing:.13em}
+#national-dialog .sh-hero h3{color:#f7e8c4;margin:8px 0;font-size:clamp(1.25rem,3vw,1.75rem);letter-spacing:.12em;font-family:STZhongsong,STSong,serif}
+.sh-hero div{font:14px system-ui;color:#d8ddc9}
+#national-dialog .sh-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+#national-dialog .sh-tabs.sh-nav{grid-template-columns:repeat(6,minmax(0,1fr));gap:0;padding-block:10px;flex:none}
+#national-dialog[data-page=realm] .sh-tabs button{padding-inline:2px;min-width:0;background:#203e37;border:1px solid #c6b68845;color:#e2dccb}
+#national-dialog[data-page=realm] .sh-tabs button[aria-pressed=true]{background:#e0be85;color:#1c322e;border-color:#eccd96;box-shadow:inset 0 -3px #966536}
+.sh-scroll{display:grid;align-content:start;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);min-height:0;flex:1;align-items:start;gap:12px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ad956d55 transparent}
+.sh-scroll aside{display:grid;gap:12px}
+.sh-scroll .national-card{display:grid}
+.sh-pick{display:flex;align-items:center;gap:1em;min-width:0}
+.sh-pick span{flex:none}.sh-pick select{flex:1;min-width:0;min-height:44px;font-size:16px;color:inherit;background:#142925;border:1px solid #9c834e80;border-radius:3px;padding-inline:8px}
+.sh-case{display:grid;align-content:start;gap:9px;color:#203b32;background:linear-gradient(140deg,#f8f0da,#e8dbbc);padding:14px 18px;border:1px solid #dac58f;border-radius:4px;min-width:0;box-shadow:inset 0 0 2em #5937240a}
+.sh-case small{color:#8b4530;font-weight:700;letter-spacing:.15em}
+#national-dialog .sh-case h3{color:#16372f;margin:0;font-family:STZhongsong,STSong,serif;font-size:1.35rem}
+#national-dialog[data-page=realm] .sh-case p.national-copy{color:#35483a}
+#national-dialog[data-page=realm] .sh-pick select{appearance:none;color:#f7e8c9;background:#15322b;border:1px solid #938362;padding-right:27px}
+#national-dialog[data-page=realm] .sh-case select{color-scheme:light;background:#f5efd9;color:#263b32;border-color:#ac986f}
+.sh-pick{position:relative}
+.sh-pick:after{content:"";position:absolute;right:12px;top:40%;width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);pointer-events:none}
+#tac-autofinish,#tac-speed,#tac-replay,#tac-confirm-return,#national-map-note,#imperial-tools button{min-height:44px}
+#tac-autofinish,#tac-speed{padding-inline:12px!important;font-size:14px!important}
+#national-dialog[data-page=realm] .sh-case button{color:#254c41;background:#f9f3df;border-color:#a59c7a}
+#national-dialog[data-page=realm] .sh-case :is(button[aria-pressed=true],button.primary){background:#235649;color:#fff6e2;border:1px solid #164238;box-shadow:none}
+#national-dialog[data-page=realm] .sh-case button:disabled{background:#ded9c7;color:#625444;opacity:1}
+.sh-cost{display:grid;grid-template-columns:max-content 1fr;gap:9px 14px;font:15px/1.55 system-ui;margin:0;padding:12px 0;border-block:1px solid #ab976152}
+.sh-cost dt{color:#216052;font-weight:600}
+.sh-cost dd{margin:0}.sh-cost dd:last-child{color:#943d21;font-weight:650}
+#national-dialog .sh-foot{display:grid;grid-template-columns:1fr 1fr 1.5fr;flex:none;gap:8px;padding-top:10px}
+@media(max-width:800px){
+  #national-dialog[data-page=realm]{margin:auto;inset:0;width:97vw}
+  #national-dialog[data-page=realm] .national-shell{height:94dvh;gap:5px;padding:9px}
+  .sh-scroll{grid-template-columns:100%;gap:8px;scrollbar-width:none}
+  #national-dialog[data-page=realm] button{font-size:.86rem;padding-inline:7px}
+  #national-dialog .sh-tabs.sh-nav{padding-block:7px}
+  .sh-case{gap:9px;padding:14px}
+  #national-dialog .sh-case h3{font-size:1.12rem}
+  .sh-hero{padding:10px 14px}
+  #national-dialog .sh-hero h3{margin:5px 0;letter-spacing:.04em}
+  .sh-hero small,.sh-hero div{font-size:12px}
+  .sh-cost{font-size:14px;gap:7px 10px}
+  #national-dialog .sh-foot{padding-top:6px}
+  #imperial-tools button{padding-inline:7px;min-height:44px}
+  #national-map-note{max-width:calc(100% - 201px)}
+  #entrance .sh-setup{margin-top:6px;padding-top:6px;font-size:13px}
+  #entrance .entry-world canvas{width:min(100%,20dvh)}
+}
+@media(max-height:660px){
+  .sh-hero{display:none}
+  #national-dialog[data-page=realm] .national-shell{padding:6px;height:95dvh}
+  #national-dialog .sh-tabs.sh-nav{padding-block:4px}
+}
+@media(max-height:560px) and (min-width:580px){
+  #national-dialog[data-page=realm] .national-body{display:grid;grid-template-columns:minmax(0,1fr) 130px;grid-template-rows:auto minmax(0,1fr);gap:6px}
+  #national-dialog .sh-tabs.sh-nav{grid-column:1/-1}
+  #national-dialog .sh-foot{align-content:start;grid-template-columns:1fr}
+  .sh-scroll{display:block;height:100%}
+  .sh-scroll>*{margin-bottom:8px}
+}
+@media(max-width:780px) {
+  #v2-stage .v2-mission-strip,#v2-stage .v2-alert-strip{top:62px}
+  #v2-stage .v2-pending-dock{top:106px}
+}
+@media(max-height:520px) and (min-width:781px) {
+  #v2-stage .v2-alert-strip{left:auto;right:14px;top:61px}
+  #v2-stage:has(.v2-alert-strip:not([hidden])) .v2-mission-strip{display:none}
+}
+@media(prefers-reduced-motion:reduce){#app *,#national-dialog *,#entrance *{transition:none!important;animation:none!important}}

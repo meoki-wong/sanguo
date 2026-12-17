@@ -54,6 +54,8 @@ def run_campaign(browser, url, width, height, side):
     year = {"cao":199,"wu":208,"shu":262}[side]
     page.select_option("#choose-era", str(year))
     page.select_option("#choose-side", side)
+    # This route tests the original empty policy and manual appointment flow.
+    page.select_option("#choose-mode","classic")
     press("#entry-start")
     assert len(save(page)["cities"]) == 44 and save(page)["player"] == side
     press("#national-map-note")
@@ -176,6 +178,7 @@ def shouchun(browser, url, width, height):
     press("#entry-new")
     page.select_option("#choose-era", "199")
     page.select_option("#choose-side", "cao")
+    page.select_option("#choose-mode","classic")
     press("#entry-start")
     for _ in range(6):
         page.wait_for_timeout(400)

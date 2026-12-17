@@ -17,14 +17,14 @@ const meanings={
   watch:"允许军府主动开战。可随时换回君主。休养与据守时不主动攻城。"
 };
 const tabs={court:"国是",money:"国用",local:"州郡",market:"物产",politics:"朝局",years:"国史"};
-const ledger={recovery:"接管",governors:"营建",regionalDrill:"州训",relief:"赈济",reliefArmy:"救援",court:"中枢",
+const ledger={commerce:"商约",hire:"礼聘",recovery:"接管",governors:"营建",regionalDrill:"州训",relief:"赈济",reliefArmy:"救援",court:"中枢",
   levies:"征兵",reserveGuard:"预备军",campaign:"战役",academy:"学宫",field:"军需",royal:"赏赐",drill:"操练",reserve:"备粮",logistics:"运输"};
 const signed=x=>(x>0?"+":"")+x.toLocaleString();
 export function dynastyDesk(world,{content,node,group,card,button,select,desc,mutate,leave,api,rerender}){
   let tab,mode,aim,profile,region,seat,heir,annual;
   const label=k=>cityNameV2(world,k);
-  function reset(city){
-    tab="court";seat=city;
+  function reset(city,section="court"){
+    tab=section;seat=city;
     mode=aim=profile=region=heir=annual=undefined;
   }
   function refresh(){rerender();content.scrollTop=0;}
@@ -77,7 +77,7 @@ export function dynastyDesk(world,{content,node,group,card,button,select,desc,mu
       const treasury=card("丞相拟议",choices("财政方案",Object.entries(budgets).map(([k,r])=>[k,r[0]]),profile,v=>profile=v),
         stats([["月钱上限",p.coins],["月粮上限",p.grain],["钱 / 粮留存",p.retainCoins+" / "+p.retainGrain]]),
         desc("颁行会重设方略、兵役和委任权限。"+(mode==="personal"?"官员暂停新调度。":"丞相按月重算额度。自行改方略会停止自动调额。")),
-        group(enact,jump("御前奏议","memorial"),jump("军府","campaign"),
+        group(enact,jump("朝议","realm"),jump("御前奏议","memorial"),jump("军府","campaign"),
           ...(d?[button("至月末","dyn-month",()=>leave(api.month))]:[])));
       const panels=node("div",null,"dyn-panels");panels.append(agenda,treasury);content.append(panels);
       if(d){

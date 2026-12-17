@@ -467,7 +467,22 @@ export function autoResolveTacticalSpec(spec) {
 /**
  * 挂载并驱动 60fps 8.0 升级版水墨战术会战 Canvas（地形宽度 + 战前阵型克制 + 敌将读条预警与破招反制 + 士气炸营）
  */
-export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = "heyi", onHudUpdate, onFinish } = {}) {
+function burningLine(ctx,squads,clock){
+  ctx.save();
+  for(let i=0;i<25;i++){
+    const unit=squads[1+2*(i%5)],age=(clock*.92+i*.43)%1;
+    const x=unit.x+Math.sin(i*71)*24+age*age*42,y=unit.y-9-age*61;
+    ctx.fillStyle="rgba(37,30,22,"+Math.max(0,.44*(1-age)*(1-clock/3.4))+")";
+    ctx.beginPath();ctx.arc(x,y,4+age*16,0,Math.PI*2);ctx.fill();
+    ctx.globalCompositeOperation="lighter";
+    const height=(12+Math.sin(12*clock+i)*7)*(1-clock/3.4);
+    ctx.fillStyle="#ed741c9f";ctx.beginPath();ctx.moveTo(x-3,unit.y);ctx.lineTo(x+6,unit.y-height);ctx.lineTo(x+2,unit.y);ctx.fill();
+    ctx.globalCompositeOperation="source-over";
+  }
+  ctx.restore();
+}
+
+export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = "heyi", onHudUpdate, onFinish, replay=null } = {}) {
   const ctx = canvas.getContext("2d");
   const W = 720;
   const H = 360;
@@ -579,7 +594,10 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
   // Opening stance callout
   addCallout(`${TACTICAL_STANCES_V8[playerStance]?.icon || ""} ${stBonus.label}！`, 360, 72, stBonus.relation === "counter" ? "#84f2ad" : "#ffd977", true);
 
-  function triggerCommand(cmdId) {
+  let tick=0,replayAt=0;
+  const timeline=[];
+  function triggerCommand(cmdId,playback=false) {
+    if(replay&&!playback)return {ok:false,reason:"当前为复盘"};
     if (sim.finished) return { ok: false, reason: "会战已结束" };
     const cmd = TACTICAL_COMMANDS_V7[cmdId];
     if (!cmd) return { ok: false, reason: "未知战术指令" };
@@ -587,7 +605,10 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     if ((sim.cooldowns[cmdId] || 0) > nowMs) return { ok: false, reason: "指令冷却中" };
     if (sim.orders < cmd.cost) return { ok: false, reason: "军令点不足" };
 
+    timeline.push({tick,id:cmdId});
     sim.orders -= cmd.cost;
+    if(cmdId==="cavalry_flank")sim.flankAt=sim.elapsed;
+    if(cmdId==="fire_attack")sim.fireAt=sim.elapsed;
     sim.cooldowns[cmdId] = nowMs + cmd.cooldownMs;
     if (!sim.usedCommands.includes(cmd.name)) sim.usedCommands.push(cmd.name);
 
@@ -669,22 +690,11 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     return { ok: true };
   }
 
-  function finishBattle(forceAuto = false) {
-    if (sim.finished) return;
-    sim.finished = true;
-    sim.running = false;
-    if (forceAuto) {
-      const pRatio = (sim.pTroops / sim.pMaxTroops) * (0.5 + sim.pMorale / 150) * pTr.mult;
-      const eRatio = (sim.eTroops / sim.eMaxTroops) * (0.5 + sim.eMorale / 150) * eTr.mult;
-      if (pRatio >= eRatio) {
-        sim.eTroops = Math.max(0, Math.round(sim.eTroops * 0.45));
-        sim.eMorale = 0;
-        if (isSiege && playerIsAttacker) sim.wall = 0;
-      } else {
-        sim.pTroops = Math.max(0, Math.round(sim.pTroops * 0.5));
-        sim.pMorale = 0;
-      }
-    }
+  function finishBattle() {
+    if(sim.finished)return;
+    sim.finished=true;
+    sim.running=false;
+    sim.telegraph=null;
     const playerWon = sim.eTroops <= 25 || sim.eMorale <= 14 || (sim.pTroops / sim.pMaxTroops >= sim.eTroops / sim.eMaxTroops && sim.pMorale > 14);
     if (playerWon && sim.eMorale <= 14 && sim.eTroops > 100) {
       sim.moraleRout = true;
@@ -696,26 +706,35 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       playerTroopsLeft: Math.max(0, Math.round(sim.pTroops)),
       enemyTroopsLeft: Math.max(0, Math.round(sim.eTroops)),
       wallLeft: Math.max(0, Math.round(sim.wall)),
+      playerMorale: Math.max(0,Math.round(sim.pMorale)),enemyMorale:Math.max(0,Math.round(sim.eMorale)),
       usedCommands: sim.usedCommands,
+      timeline:timeline.map(x=>({...x})),ticks:tick,
       stanceLabel: stBonus.label,
       counterCount: sim.counterCount,
       moraleRout: sim.moraleRout,
     });
   }
 
-  function step(dt) {
-    const sdt = dt * sim.speed;
+  function step() {
+    const sdt=1/30;
+    while(replay&&replayAt<replay.length&&replay[replayAt].tick===tick)triggerCommand(replay[replayAt++].id,true);
+    tick++;
     sim.elapsed += sdt;
 
     const regen = (0.82 + (spec.tacticalRegenBonus || 0)) * sdt;
     sim.orders = Math.min(sim.maxOrders, sim.orders + regen);
 
-    const clashX = isSiege && playerIsAttacker && sim.wall > 0 ? 495 : 360;
+    const clashX = isSiege&&sim.wall>0?(playerIsAttacker?522:198):360;
+    const pinch=sim.elapsed-sim.flankAt;
     for (const sq of sim.squads) {
-      const targetX = sq.side === "player" ? clashX - 24 : clashX + 24;
+      const rear=sq.lane===0||sq.lane===4;
+      const flank=rear&&sq.side==="player"&&pinch>=0&&pinch<3.5;
+      const stagger=(sq.lane===2?0:rear?22:9)+(sq.type==="archer"?27:0);
+      const targetX = flank?clashX+76:clashX+(sq.side==="player"?-1:1)*(28+stagger);
+      sq.y=lanes[sq.lane]+(flank?(sq.lane===0?-1:1)*16*Math.sin(pinch*Math.PI/3.5):0);
       const dx = targetX - sq.x;
       if (Math.abs(dx) > 4) {
-        const spd = (sq.side === "enemy" && sim.elapsed < sim.ambushSlowUntil) ? 18 : 44;
+        const spd = flank?148:(sq.side === "enemy" && sim.elapsed < sim.ambushSlowUntil) ? 18 : sq.type==="cavalry"?84:58;
         sq.x += Math.sign(dx) * Math.min(Math.abs(dx), spd * sdt);
       }
     }
@@ -738,7 +757,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     sim.projectiles = sim.projectiles.filter((pr) => pr.p < 1);
 
     // Frontline combat using v8.0 effective terrain width + training + fatigue + counters + stance!
-    if (sim.elapsed >= 1.5) {
+    if (sim.elapsed >= 1.5 && (sim.squads[5].x-sim.squads[4].x<=118||sim.elapsed>=6)) {
       const pEff = effectiveEngagedTroops(sim.pTroops, terrain, spec.playerSide.troopType, !playerIsAttacker).effective;
       const eEff = effectiveEngagedTroops(sim.eTroops, terrain, spec.enemySide.troopType, playerIsAttacker).effective;
       const pCmd = 0.78 + (spec.playerSide.command || 75) * 0.008;
@@ -817,7 +836,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     // Morale rout ends battle decisively even with remaining troops!
     if (sim.eTroops <= 25 || sim.eMorale <= 14 || sim.pTroops <= 25 || sim.pMorale <= 14 || sim.elapsed >= 22) {
-      finishBattle(false);
+      finishBattle();
     }
   }
 
@@ -857,7 +876,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     // Terrain-specific tactical geography
     ctx.save();
-    if (scenic) ctx.globalAlpha = .26;
+    if (scenic) ctx.globalAlpha = isSiege ? 0 : .26;
     if (terrain === "pass") {
       // Narrow mountain pass canyon cliffs (visually enforcing combat width!)
       ctx.fillStyle = "rgba(18, 13, 10, 0.86)";
@@ -946,11 +965,13 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     const pAliveFrac = sim.pTroops / sim.pMaxTroops;
     const eAliveFrac = sim.eTroops / sim.eMaxTroops;
+    if(sim.elapsed-sim.fireAt<3.4)burningLine(ctx,sim.squads,sim.elapsed-sim.fireAt);
     for (const sq of sim.squads) {
       const frac = sq.side === "player" ? pAliveFrac : eAliveFrac;
       if (frac <= 0.02) continue;
       const bob = Math.sin(sim.elapsed * 5 + sq.lane * 1.4) * (sq.type==="navy"?1.4:.45);
-      const sx = sq.x;
+      const routed=(sq.side==="player"?sim.pMorale:sim.eMorale)<25;
+      const sx = sq.x+(routed?(sq.side==="player"?-1:1)*(28+sq.lane*5):0);
       const sy = sq.y + bob;
 
       ctx.save();
@@ -959,7 +980,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       ctx.ellipse(sx, sy + 14, 20, 7, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      const size = (44 + 19 * frac) * (.76 + sy / (H * 2));
+      const size = (41 + 22 * frac) * (.70 + sy / (H * 1.85));
       // A river port can be besieged on land. Show its crews ashore at the walls.
       const figure = sq.type === "navy" && (isSiege || terrain !== "river") ? "archer" : sq.type;
       const useHost = hosts.naturalWidth && figure !== "navy" && figure!=="siege";
@@ -973,6 +994,12 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
         if (useHost) {
           const w=hosts.naturalWidth/2, h=hosts.naturalHeight/2;
           const lane = figure === "cavalry" ? 1 : figure === "archer" ? 2 : 0;
+          const ranks=frac>.6&&sq.lane%2===1?2:1;
+          for(let j=ranks;j>0;j--){
+            const width=size*(j===1?.84:.75);
+            const drift=Math.sin(sim.elapsed*3+sq.lane)*2;
+            ctx.drawImage(hosts,w*(lane%2)+1,lane===2?h:0,w-2,h-2,-size*(.36+j*.62)+drift,-width-j*3,width,width);
+          }
           ctx.drawImage(hosts,w*(lane%2)+1,lane===2?h:0,w-2,h-2,-size*.5,-size,size,size);
         } else if(figure==="siege")siegeEngine(ctx,size,sim.elapsed+sq.lane*.15);
         else ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
@@ -982,13 +1009,10 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
         ctx.textAlign = "center";
         ctx.fillText(figure === sq.type ? sq.icon : "卒", sx, sy);
       }
-      ctx.fillStyle = sq.color;
-      ctx.fillRect(sx - 11, sy + 9, 22, 3);
-
-      ctx.fillStyle = "rgba(12,10,8,0.75)";
-      ctx.fillRect(sx - 16, sy + 15, 32, 4);
-      ctx.fillStyle = sq.side === "player" ? "#72df9c" : "#f07264";
-      ctx.fillRect(sx - 16, sy + 15, Math.max(2, 32 * frac), 4);
+      if(routed||frac<.45){
+        ctx.fillStyle="#20180eba";ctx.fillRect(sx-16,sy+10,32,4);
+        ctx.fillStyle=routed?"#dda54d":sq.color;ctx.fillRect(sx-15,sy+11,30*frac,2);
+      }
       ctx.restore();
     }
 
@@ -1036,13 +1060,15 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     }
   }
 
+  let elapsedRemainder=0;
   let rafId = 0;
   let lastTs = performance.now();
   const loop = (ts) => {
     const dt = Math.min(0.05, (ts - lastTs) / 1000);
     lastTs = ts;
     if (sim.running && !sim.finished) {
-      step(dt);
+      elapsedRemainder+=dt*sim.speed;
+      while(elapsedRemainder>=1/30&&!sim.finished){step();elapsedRemainder-=1/30;}
     }
     render();
     onHudUpdate?.({
@@ -1073,7 +1099,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       return sim.speed;
     },
     autoFinish() {
-      finishBattle(true);
+      while(!sim.finished)step();
+      render();
     },
     destroy() {
       sim.running = false;

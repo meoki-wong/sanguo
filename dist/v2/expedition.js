@@ -1,3 +1,4 @@
+import {fieldView} from "./recon.js";
 import {sighting} from "./signals.js";
 import {
   MIN_DISPATCH_TROOPS, TROOP_TYPES, clamp, edgeKey, expeditionGarrison, forecastDispatch, isHostileV2,
@@ -6,6 +7,7 @@ import { trainingTierFor } from "./warfare.js";
 
 export function assessExpedition(world, state, { from, to, troops, troopType, officer, formation, initiative = 1, jointTroops = 0 }) {
   const city = state.cities[from];
+  state=fieldView(state,city.owner);
   const target = state.cities[to];
   const forecast = forecastDispatch(world, state, { from, to, troops, troopType, officer, formation });
   if (!forecast.ok || forecast.isFriendlyDest) return { forecast, ready: false, reasons: [forecast.reason || "当前为增援路线"] };

@@ -1,4 +1,4 @@
-import {countReport} from "./signals.js";
+import {countReport,sighting,scout} from "./signals.js";
 import {attachAccount} from "./archive-client.js";
 import {attachVault} from "./cloud-save.js";
 import { threeMonthCost } from "./aftermath.js";
@@ -531,7 +531,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <label>中途改道至别城</label>
             <div style="display:flex;gap:0.4rem">
               <select class="v2-select" id="army-redirect-target">
-                ${reachable.map((c) => `<option value="${esc(c.key)}">${esc(cityNameV2(world, c.key))}（${esc(factionNameV2(world, state, c.owner))} · ${c.troops}人）</option>`).join("")}
+                ${reachable.map((c) => `<option value="${esc(c.key)}">${esc(cityNameV2(world, c.key))}（${esc(factionNameV2(world, state, c.owner))} · ${countReport(state,c)}人）</option>`).join("")}
               </select>
               <button type="button" class="v2-btn secondary" id="btn-army-redirect">改道</button>
             </div>
@@ -697,6 +697,13 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       handleSummary.textContent = `${cMeta.name}（${ownerName}）· ${spec.icon}${countReport(state,city)} · 城防${wallPct}%`;
     }
 
+    const realm=state.council?.realm;
+    const seen=sighting(state,state.player,city);
+    const own=city.owner===state.player;
+    const scoutable=!own&&!seen.exact&&cMeta.links.some(k=>state.cities[k].owner===state.player);
+    const canHide=own&&!isBesieged&&!(city.decoyUntil>=state.turn);
+    const detail=own?(canHide?"疑兵可维持九旬":isBesieged?"围城期间不可设疑兵":"疑兵已设"):
+      (seen.source||"军报")+" · "+countReport(state,city)+(seen.at==null?"":" 人 · "+(state.turn-seen.at)+" 旬前");
     let html = `
       <div data-city-section="详情" class="v2-card ${isBesieged ? "siege-alert" : ""}">
         <div class="v2-card-head" style="align-items:center">
@@ -709,6 +716,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         <div class="city-imperial">${city.owner===state.player ?
           '<button class="v2-btn secondary" id="city-memorial">全国奏议</button><button class="v2-btn secondary" id="city-authority">战区委任</button>' :
           '<button class="v2-btn primary" id="city-war">经略此地</button><button class="v2-btn secondary" id="city-diplomatic">遣使议约</button>'}</div>
+        ${realm?`<div class="sh-intel"><span>${esc(detail)}</span>${scoutable||canHide?`<button type="button" id="city-espionage" class="v2-btn secondary" ${state.factions[state.player].treasury<(own?18:10)?"disabled":""}>${own?"布疑兵 · 18 钱":"遣斥候 · 10 钱"}</button>`:""}</div>`:""}
         <div style="display:flex;flex-wrap:wrap;gap:0.35rem">
           ${state.emperorCity === cityKey ? `<span class="v2-specialty-pill">👑 汉帝行在（天子驻跸）</span>` : ""}
           ${city.eliteUnit && ELITE_UNITS_V7[city.eliteUnit] ? `<span class="v7-elite-pill" style="--el-col:${ELITE_UNITS_V7[city.eliteUnit].badgeColor}">${ELITE_UNITS_V7[city.eliteUnit].icon} 王牌·${esc(ELITE_UNITS_V7[city.eliteUnit].name)}</span>` : ""}
@@ -944,7 +952,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
               ${targets.map((c) => {
                 const tag = c.owner === state.player ? "己方" : isHostileV2(state, state.player, c.owner) ? `敌·${factionNameV2(world, state, c.owner)}` : `盟·${factionNameV2(world, state, c.owner)}`;
                 const adjMark = cMeta.links.includes(c.key) ? "直连 · " : "";
-                return `<option value="${esc(c.key)}" ${dispatchDraft.to === c.key ? "selected" : ""}>${esc(cityNameV2(world, c.key))}（${adjMark}${esc(tag)} · ${c.troops}人）</option>`;
+                return `<option value="${esc(c.key)}" ${dispatchDraft.to === c.key ? "selected" : ""}>${esc(cityNameV2(world, c.key))}（${adjMark}${esc(tag)} · ${countReport(state,c)}人）</option>`;
               }).join("")}
             </select>
           </div>
@@ -1261,7 +1269,14 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       inspectorBody.innerHTML = html;
       const tabs = $("city-sections");
       const shortcuts=inspectorBody.querySelector(".city-imperial");
+      const intel=inspectorBody.querySelector(".sh-intel");
+      if(intel)inspectorBody.prepend(intel);
       if(shortcuts)inspectorBody.prepend(shortcuts);
+      if(realm&&!seen.exact&&!isOwn){
+        inspectorBody.querySelector('[data-city-section="详情"]')?.remove();
+        const summary=inspectorBody.querySelector('[data-city-section="研判"] p');
+        if(summary)summary.textContent=scoutable?"守备兵种、训练和存粮未明。派遣斥候后可获得六旬实报。":"尚不接壤，只能从间谍处取得实报。";
+      }
       const panels = [...inspectorBody.querySelectorAll("[data-city-section]")];
       const names = (isOwn ? ["围城", "治理", "出征", "城防", "人事", "详情"] : ["围城", "研判", "合围", "谍报", "人事", "详情"])
         .filter(name => panels.some(panel => panel.dataset.citySection === name));
@@ -1490,6 +1505,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     for(const [id,pane] of Object.entries({"city-war":"campaign","city-diplomatic":"embassies","city-memorial":"memorial","city-authority":"fronts"})){
       $(id)?.addEventListener("click",()=>openNational(pane,cityKey));
     }
+    $("city-espionage")?.addEventListener("click",()=>applyCommand(s=>scout(world,s,cityKey,s.cities[cityKey].owner===s.player)));
     $("city-unrest")?.addEventListener("click",()=>openNational("people",cityKey));
     $("btn-city-drill")?.addEventListener("click", () => {
       const ok = applyCommand((s) => drillCityTroops(world, s, cityKey));
@@ -1874,7 +1890,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         <div class="v2-card">
           <div class="v2-card-head"><h3>🏛️ 朝堂六卿中枢官职（随威望晋爵渐次开府）</h3></div>
           <div class="v2-office-grid">
-            ${Object.values(COURT_OFFICES_V4).map((def) => {
+            ${Object.values(COURT_OFFICES_V4).map((office) => {
+              const def=state.council?.realm&&office.id==="heir"?{...office,name:"太傅",auraSummary:"辅佐朝政，提升威望与忠诚。立储请从朝议进入宗室。"}:office;
               const unlocked = (rp.rankIndex ?? 0) >= def.minRankIdx;
               const holderKey = state.courtOffices?.[state.player]?.[def.id] || "";
               const holderObj = holderKey ? state.officers?.[holderKey] : null;
@@ -2168,7 +2185,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       const corpsTargetSelect = (idAttr, dataAttr, missionId, curCity, curFac, curSup) => {
         if (missionId === "conquer_city") {
           return `<select class="v2-select" ${idAttr ? `id="${idAttr}"` : ""} ${dataAttr ? `${dataAttr}` : ""}>
-            ${enemyCities.map((c) => `<option value="${esc(c.key)}" ${curCity === c.key ? "selected" : ""}>攻打 ${esc(cityNameV2(world, c.key))}${ownBorderNeighbors.has(c.key) ? "·接壤" : ""}（${esc(factionNameV2(world, state, c.owner))}·${c.troops}人）</option>`).join("")}
+            ${enemyCities.map((c) => `<option value="${esc(c.key)}" ${curCity === c.key ? "selected" : ""}>攻打 ${esc(cityNameV2(world, c.key))}${ownBorderNeighbors.has(c.key) ? "·接壤" : ""}（${esc(factionNameV2(world, state, c.owner))}·${countReport(state,c)}人）</option>`).join("")}
           </select>`;
         }
         if (missionId === "conquer_faction") {
@@ -2529,7 +2546,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
                         <span class="v2-dev-pip">🏛️${b.academy}</span>
                       </div>
                     </td>
-                    <td>治${orderVal} · ${tSpec.icon}${c.troops.toLocaleString()}${state.sieges?.[c.key] ? " 🔥" : ""}</td>
+                    <td>治${orderVal} · ${tSpec.icon}${countReport(state,c)}${state.sieges?.[c.key] ? " 🔥" : ""}</td>
                     <td>
                       <select class="v2-select" data-row-policy="${esc(c.key)}" style="min-width:105px;padding:0.25rem 1.7rem 0.25rem 0.45rem;font-size:0.74rem">
                         ${Object.values(CITY_POLICIES).map((p) => `<option value="${esc(p.id)}" ${c.policy === p.id ? "selected" : ""}>${p.icon} ${esc(p.name)}</option>`).join("")}
@@ -3315,7 +3332,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       renderMenuDialog();
     });
     $("menu-start-game")?.addEventListener("click", () => {
-      const next = createGameV2(world, menuScenarioYear, menuFaction, { difficulty: menuDifficulty, council: true });
+      const next = createGameV2(world, menuScenarioYear, menuFaction, { difficulty: menuDifficulty, council:true, shanhe:Boolean(getState().council?.realm) });
       selectedEdge = null;
       selectedArmyId = null;
       selectedCity = Object.values(next.cities).find((c) => c.owner === next.player)?.key || world.cities[0].key;
@@ -3695,7 +3712,9 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const enemyStanceSpec = TACTICAL_STANCES_V8[spec.enemySide.stance || "heyi"] || TACTICAL_STANCES_V8.heyi;
     let chosenStance = spec.playerSide.stance || "heyi";
 
-    const showLiveArena = () => {
+    let finalBattle=null;
+    const showLiveArena = (playback=false) => {
+      destroyTacticalCtrl();
       spec.playerSide.stance = chosenStance;
       body.innerHTML = `
         <div class="v7-tactical-shell">
@@ -3742,6 +3761,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
       const canvas = $("v7-tactical-canvas");
       activeTacticalCtrl = mountTacticalBattleCanvas(canvas, spec, {
+        replay:playback?finalBattle.timeline:null,
         sound,
         playerStance: chosenStance,
         onHudUpdate(h) {
@@ -3772,6 +3792,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           });
         },
         onFinish(outcome) {
+          if(!playback)finalBattle=outcome;
           const slot = $("tac-result-slot");
           if (slot) {
             body.querySelector(".v7-tactical-cmds").hidden = true;
@@ -3781,12 +3802,14 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
                 <strong style="font-size:1.05rem;color:${outcome.playerWon ? "#8df2b0" : "#ff9b89"}">
                   ${outcome.playerWon ? (outcome.moraleRout ? "胜利 · 敌军溃退" : "会战告捷") : "战败 · 收拢残部"}
                 </strong>
-                <p class="v2-muted" style="margin:0.2rem 0">我军剩余 ${outcome.playerTroopsLeft.toLocaleString()} 人 · 敌军剩余 ${outcome.enemyTroopsLeft.toLocaleString()} 人${outcome.counterCount ? ` · 破招 ${outcome.counterCount} 次` : ""}</p>
-                <button type="button" class="v2-btn primary" id="tac-confirm-return" style="width:100%">记录战果，返回地图</button>
+                <p class="v2-muted" style="margin:0.2rem 0">我军剩余 ${outcome.playerTroopsLeft.toLocaleString()} 人 · 敌军剩余 ${outcome.enemyTroopsLeft.toLocaleString()} 人<br>士气 ${outcome.playerMorale} 对 ${outcome.enemyMorale}${spec.kind==="siege"?` · 城防 ${outcome.wallLeft}`:""}${outcome.counterCount ? ` · 破招 ${outcome.counterCount} 次` : ""}</p>
+                <button type="button" class="v2-btn primary" id="tac-confirm-return" style="width:63%">记录战果，返回地图</button>
+                <button type="button" class="v2-btn quiet" id="tac-replay" style="width:32%">战局回放</button>
               </div>`;
+            $("tac-replay")?.addEventListener("click",()=>showLiveArena(true));
             $("tac-confirm-return")?.addEventListener("click", () => {
               destroyTacticalCtrl();
-              const ok = applyCommand((s) => resolvePendingTacticalBattle(world, s, outcome));
+              const ok = applyCommand((s) => resolvePendingTacticalBattle(world, s, finalBattle));
               if (ok) {
                 closeDialogSafe(dialog);
                 delete dialog.dataset.battleId;
@@ -3801,6 +3824,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         },
       });
 
+      if(playback){body.querySelector(".v7-tactical-cmds").hidden=true;$("tac-autofinish").textContent="结束回放";}
       body.querySelectorAll("[data-tac-cmd]").forEach((btn) => {
         btn.addEventListener("click", () => activeTacticalCtrl?.triggerCommand(btn.dataset.tacCmd));
       });
@@ -4191,8 +4215,20 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
   $("tool-fit")?.addEventListener("click", () => { setOverlayToolbar("standard"); mapApi.fitAll(); });
   $("tool-zoom-in")?.addEventListener("click", () => mapApi.zoomBy(1.32));
   $("tool-zoom-out")?.addEventListener("click", () => mapApi.zoomBy(1 / 1.32));
+  const layers=$("tool-layers");
+  const changeLayerTray=open=>{
+    if(!layers)return;
+    layers.setAttribute("aria-expanded",String(open));
+    layers.setAttribute("aria-label",open?"收起地图图层":"展开地图图层");
+    layers.textContent=open?"收起":({corps:"军团",forts:"工事",economy:"繁荣",supply:"粮道",troops:"兵力"})[overlayMode]||"图层";
+  };
+  layers?.addEventListener("click",()=>changeLayerTray(layers.getAttribute("aria-expanded")!=="true"));
+  $("v2-stage")?.addEventListener("pointerdown",e=>{
+    if(!e.target.closest(".v2-map-tools")&&layers?.getAttribute("aria-expanded")==="true")changeLayerTray(false);
+  });
   function setOverlayToolbar(nextMode) {
     overlayMode = overlayMode === nextMode ? "standard" : nextMode;
+    changeLayerTray(false);
     $("tool-cities").setAttribute("aria-pressed", String(overlayMode === "cities"));
     $("tool-corps")?.setAttribute("aria-pressed", String(overlayMode === "corps"));
     $("tool-economy")?.setAttribute("aria-pressed", String(overlayMode === "economy"));

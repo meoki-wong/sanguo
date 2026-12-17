@@ -527,7 +527,7 @@ export function appointCourtOffice(state, officeId, officerKey) {
   }
 
   const off = next.officers?.[officerKey];
-  if (!off || off.faction !== player || off.capturedBy) {
+  if (!off || off.faction !== player || off.capturedBy || off.retired) {
     throw new Error("仅可任命麾下在籍将领担任中枢重臣。");
   }
 

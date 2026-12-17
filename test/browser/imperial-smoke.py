@@ -22,6 +22,8 @@ def exercise(browser, url, width, height, cloud):
     hit("#entry-new")
     page.select_option("#choose-era","199")
     page.select_option("#choose-side","cao")
+    # Reproduce the original pre-delegation campaign with its historical rules.
+    page.select_option("#choose-mode","classic")
     hit("#entry-start")
     hit('[data-desk="memorial"]')
     act("govern-full")
@@ -62,8 +64,9 @@ def exercise(browser, url, width, height, cloud):
     hit("[data-national-close]")
     hit("#command-back")
     for turn in range(1,36):
+        page.wait_for_timeout(315)  # Observe the 300 ms double-tap guard.
         hit("#advance-dekad")
-        page.wait_for_timeout(355)
+        page.wait_for_function("([key,turn]) => JSON.parse(localStorage.getItem(key)).turn >= turn && !document.querySelector('#advance-dekad').disabled", arg=[routes["suite"]["slot"],turn], timeout=5000)
         s=save(page)
         if s["turn"]!=turn:
             raise AssertionError((turn,s["turn"],errors))

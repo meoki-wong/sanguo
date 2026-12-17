@@ -48,32 +48,73 @@ export function hinterland(ctx,state,positions,zoom,scale,season,overlay) {
 
 export function rampart(ctx,x,H,ratio,t,side){
   ctx.save();
-  const gap=Math.max(0,20-ratio*55);
-  ctx.fillStyle="#180e0855";
-  ctx.fillRect(x-11,45,33,H-83);
-  const fill=ctx.createLinearGradient(x-14,0,x+14,0);
-  fill.addColorStop(0,"#4d4336");fill.addColorStop(.22,"#83765e");fill.addColorStop(.26,"#b09d78");
-  fill.addColorStop(.79,"#897a5f");fill.addColorStop(.83,"#4e4438");fill.addColorStop(1,"#322e26");
-  for(let y=44;y<H-42;y+=9){
-    if(Math.abs(y-H/2)<gap)continue;
-    ctx.fillStyle=fill;ctx.fillRect(x-14,y,28,9);
-    ctx.fillStyle="#3b33295e";ctx.fillRect(x-13,y,26,1);
-    ctx.fillStyle="#d2bd8f";ctx.fillRect(x+side*11-2,y,5,5);
-    ctx.fillStyle="#594b39";ctx.fillRect(x+side*11-2,y+4,5,2);
+  ctx.translate(x,0);
+  ctx.scale(side,1);
+  const mid=H/2,gap=Math.max(0,26-ratio*75);
+  const rect=(c,x,y,w,h)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h);};
+  function facet(c,...points){
+    ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(points[0],points[1]);
+    for(let i=2;i<points.length;i+=2)ctx.lineTo(points[i],points[i+1]);
+    ctx.closePath();ctx.fill();
   }
-  for(const y of [48,H/2,H-48]){
-    if(!ratio&&y===H/2)continue;
-    ctx.fillStyle="#20191299";ctx.fillRect(x-18,y-10,43,28);
-    for(let i=0;i<4;i++){
-      ctx.fillStyle=["#342b22","#705039","#26292a","#495153"][i];
-      ctx.fillRect(x-20+i*3,y-14+i*3,40-i*6,28-i*6);
+  // Walkway on the inner side. Project the outer stone face toward the attackers.
+  const shadows=ctx.createLinearGradient(-28,0,22,0);
+  shadows.addColorStop(0,"#140d0700");shadows.addColorStop(.52,"#181109b0");shadows.addColorStop(1,"#1715132e");
+  rect(shadows,-28,44,50,H-66);
+  for(let y=38;y<H-34;y+=8){
+    if(Math.abs(y-mid)<gap){
+      for(let j=0;j<9;j++)rect(j%3?"#655f53":"#403832",Math.sin(y*j+6)*20,y+j,3+j%5,3);
+      continue;
     }
-    ctx.fillStyle="#ad9462";ctx.fillRect(x-16,y-1,32,2);
+    rect("#6f6959",-10,y,15,8);
+    rect("#ad9980",-9,y,14,.8);
+    rect("#302e29",5,y+1,12,9);
+    for(let i=0;i<4;i++){
+      const d=i*3;
+      rect(["#4a463d","#645f51","#7b7361","#827967"][(i+Math.floor(y/8))%4],5+d,y+(i%2)*3+d*.38,2.6,7.3);
+    }
+    rect("#39352d",-12,y,4,8);
+    rect("#8a806c",-12,y,2,5);
+    rect("#403e37",3,y+1,5,6);
+    rect("#b1a58d",2,y,4,5);
+    rect("#756e5d",4,y+1,3,4);
   }
-  if(ratio<.85)for(let i=0;i<13;i++){
-    const age=(t*.42+i/13)%1;
+  function tower(y,size){
+    ctx.save();ctx.translate(0,y);ctx.scale(size,size);
+    facet("#17161377",-48,15,-24,-15,23,-11,27,19,-16,35);
+    rect("#363630",-15,-6,33,21);rect("#23211b",-11,-6,22,21);
+    for(let a=-14;a<=14;a+=7){
+      rect("#763d28",a,-5,3,20);rect("#a85f3b",a,-5,.8,20);
+      if(a!==14)rect("#ce914f",a+4,1,2,4);
+    }
+    rect("#544c3d",-20,11,41,7);
+    rect("#b39564",-20,11,41,1.6);
+    for(let a=-20;a<20;a+=5)rect("#252419",a,8,2,6);
+    rect("#362b20",-21,9,42,1);
+    for(let layer=0;layer<2;layer++){
+      ctx.save();ctx.translate(0,-layer*10);if(layer)ctx.scale(.8,.87);
+      facet("#271f18",-23,-9,0,-16,23,-9,17,0,-17,0);
+      facet("#3d4140",-25,-12,-10,-20,10,-20,25,-12,14,-5,-14,-5);
+      facet("#61665f",-25,-12,-10,-20,-4,-20,-14,-5);
+      for(let i=-12;i<=12;i+=3)facet("#a49c7a80",i*.5,-19,i,-6,i+1,-6);
+      facet("#c19a62",-25,-12,-14,-6,14,-6,25,-12,15,-4,-15,-4);
+      rect("#292a26",-12,-21,24,2);
+      rect("#998567",-12,-22,24,1);ctx.restore();
+    }
+    const wave=Math.sin(t*4+y)*2;
+    rect("#2c241c",0,-53,1.4,26);
+    facet(side<0?"#943722":"#36576d",1,-52,19,-51+wave,14,-47+wave,19,-43+wave,1,-44);
+    rect("#e6bf76",0,-54,2,3);
+    ctx.restore();
+  }
+  tower(62,.78);
+  if(ratio>.1)tower(mid,1.23);
+  tower(H-40,1);
+  if(ratio<.85)for(let i=0;i<19;i++){
+    const age=(t*.42+i/19)%1;
+    if(age<.25)rect(i%2?"#ffbf63":"#c75316",Math.sin(i)*12,mid-5-58*age,3,6);
     ctx.fillStyle="rgba(39,31,26,"+(.35*(1-age))+")";
-    ctx.beginPath();ctx.arc(x+age*age*33,H/2-85*age,5+age*14,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(age*age*33,mid-85*age,5+age*14,0,Math.PI*2);ctx.fill();
   }
   ctx.restore();
 }

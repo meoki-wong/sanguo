@@ -221,7 +221,7 @@ export const DEFENSE_TRAPS = {
 export const DIFFICULTY_MODES = {
   casual: { id: "casual", name: "轻松演义", aiAtkMult: 0.85, aiAggression: 0.65, playerEconomy: 1.25, summary: "我方钱粮丰沛，诸侯攻势温和，适合从容统一九州。" },
   standard: { id: "standard", name: "正统战略", aiAtkMult: 1.0, aiAggression: 1.0, playerEconomy: 1.0, summary: "势力均衡、战守互有往来，推荐初次游玩本版本选用。" },
-  hard: { id: "hard", name: "虎狼天下", aiAtkMult: 1.15, aiAggression: 1.28, playerEconomy: 0.92, summary: "群雄积极调兵解围与联合夹击，步步惊心的硬核博弈。" },
+  hard: { id: "hard", name: "虎狼天下", aiAtkMult: 1, aiAggression: 1.05, playerEconomy: 1, summary: "诸侯审视更多战线和援军风险，双方共用战力与收支规则。" },
 };
 
 export const AWAKENED_TITLES = [

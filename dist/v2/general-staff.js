@@ -1,3 +1,5 @@
+import { intelligence } from "./recon.js";
+const observed=(s,f,c)=>s.council?.realm?(c.report||intelligence(s,f,c)).number:c.troops;
 import { availableOfficersInCity, campaignMarchGrain, cityByKey, cityNameV2, computeMarchDekads,
   expeditionGarrison, findRoadPath, isHostileV2, roadTerrain } from "./constants.js";
 
@@ -36,8 +38,8 @@ export function localIntent(world, state, fk, towns) {
     const support = cityByKey(world,k).links.map(key=>state.cities[key]).filter(c=>c.owner===fk
       && c.key!==home.key && c.training>=62 && !state.sieges[c.key] && c.troops>1600);
     const second = Math.max(0,...support.map(c=>c.troops-600)) * .55;
-    const weakness = second + (home.troops-480)*(.65+home.training*.006) - foe.troops - foe.wall*.6
-      - standing*12 + (foe.publicOrder<48?500:0) + (foe.foodReserve<30?360:0);
+    const weakness = second + (home.troops-480)*(.65+home.training*.006) - observed(state,fk,foe) - foe.wall*.6
+      - standing*12 + (state.council?.realm?0:foe.publicOrder<48?500:0) + (!state.council?.realm&&foe.foodReserve<30?360:0);
     odds.set(foe.owner, Math.max(weakness,odds.get(foe.owner)??-Infinity));
   }
   const best = [...odds].sort((a,b)=>b[1]-a[1])[0];
@@ -49,11 +51,13 @@ export function localIntent(world, state, fk, towns) {
 // Keep enough men at the donor to withstand an exposed flank. A column cannot
 // teleport past sieges, allied borders without passage rights, or a cut road.
 export function defensiveFloor(world,state,c,destination) {
-  const garrison = expeditionGarrison(state,c);
+  const recent=state.council?.realm?.aftermath?.[c.key];
+  const recovering=recent&&recent.owner===c.owner&&recent.since+9>state.turn;
+  const garrison = Math.max(expeditionGarrison(state,c),recovering?1050:0);
   const adjacent = cityByKey(world,c.key).links.map(k=>state.cities[k])
     .filter(n=>n.key!==destination && isHostileV2(state,c.owner,n.owner));
   const incoming = columnsAgainst(state,c.key).reduce((n,a)=>n+a.troops,0);
-  const flank = Math.max(0,...adjacent.map(n=>Math.min(1250,Math.max(0,n.troops-1700)*.35)));
+  const flank = Math.max(0,...adjacent.map(n=>Math.min(1250,Math.max(0,observed(state,c.owner,n)-1700)*.35)));
   return Math.ceil(Math.max(garrison, incoming*1.15,flank));
 }
 
@@ -62,7 +66,7 @@ export function lineReserve(world,state,c,destination) {
   const neighbours = cityByKey(world,c.key).links.map(k=>state.cities[k])
     .filter(n=>n.key!==destination && isHostileV2(state,c.owner,n.owner));
   const breach=cityByKey(world,c.key).links.some(k=>state.sieges[k]||columnsAgainst(state,k).length);
-  const threat = Math.max(0,...neighbours.map(n=>n.troops));
+  const threat = Math.max(0,...neighbours.map(n=>observed(state,c.owner,n)));
   return Math.max(defensiveFloor(world,state,c,destination),breach?1450:0,
     threat ? Math.min(2900,Math.max(1450,Math.ceil(threat*.82))) : 850);
 }

@@ -15,6 +15,8 @@ import { createCouncilDesk } from "./council-desk.js";
 import { createCouncilModels } from "./model-panel.js";
 import { enableCouncil } from "./national-council.js";
 
+import {countReport} from "./signals.js";
+import {offThread} from "./turn-runner.js";
 const AUTOSAVE_KEY = "jinglue-sanguo:v2:autosave";
 
 const recoveryKey = AUTOSAVE_KEY + ":unreadable";
@@ -78,6 +80,8 @@ async function boot() {
   const sound = createSoundController();
 
   let state = loadAutosave(world);
+  const simulate=offThread(world,advanceDekad);
+  let advancing=false;
   const SPEED_MODES = [
     { label: "1×", ms: 1100 },
     { label: "2×", ms: 550 },
@@ -113,6 +117,10 @@ async function boot() {
     if (state.turn < next.turn && next.turn % 3 === 0) stats.hit("season");
     if (state.battleReports?.[0]?.id !== next.battleReports?.[0]?.id && next.battleReports?.length) stats.hit("war");
     if (state.outcome === "ongoing" && next.outcome !== "ongoing") stats.hit("end");
+    if(next.council?.realm&&next.turn===state.turn+1&&next.turn%9===0){
+      try{localStorage.setItem("jinglue-sanguo:realm:season:"+(next.turn/9%2),serializeStateV2(next));}
+      catch{warnSave("季度备份空间不足，请导出文件。");}
+    }
     state = next;
     entrance?.markLive();
     saveAutosave(state);
@@ -180,7 +188,7 @@ async function boot() {
         const delLine = (corps || govOff)
           ? `<br>${corps ? `🚩${corps.name}` : ""}${corps && govOff ? " · " : ""}${govOff ? `🏛️州牧:${govOff.name}` : ""}`
           : "";
-        tooltip.innerHTML = `<strong>${cityNameV2(world, info.key)}</strong>（${factionNameV2(world, state, c.owner)}）${empMark}${spec ? `<br>${spec.icon} ${spec.name}` : ""}<br>${sp.icon} ${sp.name} ${c.troops.toLocaleString()} · 城防 ${c.wall}/${c.wallMax}${delLine}`;
+        tooltip.innerHTML = `<strong>${cityNameV2(world, info.key)}</strong>（${factionNameV2(world, state, c.owner)}）${empMark}${spec ? `<br>${spec.icon} ${spec.name}` : ""}<br>${sp.icon} ${sp.name} ${countReport(state,c)} · 城防 ${c.wall}/${c.wallMax}${delLine}`;
       } else if (info.type === "army") {
         const a = state.armies.find((x) => x.id === info.armyId);
         if (!a) {
@@ -223,8 +231,26 @@ async function boot() {
   });
   councilDesk = createCouncilDesk(world, {
     getState: () => state,
-    commit(next) { setState(next); ui.renderAll(); sound?.play?.("seal-order"); },
+    commit(next) { if(next.council?.realm?.prologue?.done&&!state.council?.realm?.prologue?.done)stats.hit("graduate"); setState(next); ui.renderAll(); sound?.play?.("seal-order"); },
     advance: () => manualTurn(),
+    backup,
+    async important(){
+      if(advancing||turnInProgress)return;
+      advancing=true;
+      const start=state.turn;
+      try{
+        while(advancing&&state.turn<start+9&&state.outcome==="ongoing"&&!document.querySelector("dialog[open]")){
+          const prior=state.turn;
+          const events=await stepOneDekad();
+          if(state.council.realm?.prologue&&!state.council.realm.prologue.done&&state.turn>=9)break;
+          if(prior===state.turn||state.pendingTacticalBattle||state.pendingEvent||
+            state.council.receipts.some(m=>m.urgent&&!m.seen&&m.turn===state.turn)||
+            events.some(e=>e.faction===state.player&&["council-invasion","capture","council-city-lost","succession","dynasty","regency"].includes(e.kind)))break;
+          await new Promise(done=>setTimeout(done,100));
+        }
+        if(advancing&&state.outcome==="ongoing"&&!document.querySelector("dialog[open]")&&!state.pendingTacticalBattle&&!state.pendingEvent)councilDesk.open("realm");
+      }finally{advancing=false;}
+    },
     async month() {
       if (turnInProgress) return;
       const target = state.turn + 3 - state.turn % 3;
@@ -262,6 +288,7 @@ async function boot() {
   }
 
   function stopFlow(reasonText = "") {
+    advancing=false;
     flowing = false;
     clearTimeout(flowTimer);
     flowTimer = null;
@@ -321,6 +348,7 @@ async function boot() {
   async function stepOneDekad(background = false) {
     if (state.outcome !== "ongoing" || turnInProgress) return [];
     const prev = state;
+    const started=performance.now();
     let rivalOrders;
     if (models.isDue(prev)) {
       turnInProgress = true;
@@ -333,7 +361,13 @@ async function boot() {
       }
       if (state !== prev || background && !flowing || document.querySelector("dialog[open]")) return [];
     }
-    const next = advanceDekad(world, prev, { allowTacticalPrompt: true, rivalOrders });
+    turnInProgress=true;
+    $("advance-dekad").disabled=true;
+    let next;
+    try{next=await simulate(prev,rivalOrders);}
+    catch(e){ui.showTicker("本旬未提交，进度已保留。"+e.message);return [];}
+    finally{turnInProgress=false;$("advance-dekad").disabled=false;}
+    if(state!==prev||document.querySelector("dialog[open]")||background&&!flowing)return [];
     setState(next);
 
     const evs = next.lastTurnEvents || [];
@@ -356,10 +390,13 @@ async function boot() {
 
     ui.renderAll();
     mapApi.playTurnAnimation(prev, next, evs);
+    if(!rivalOrders)stats.sample(hasBattle||next.pendingTacticalBattle?"combat":"ordinary",performance.now()-started);
+    if(prev.turn<9&&next.turn===9)stats.hit("quarter");
     return evs;
   }
 
   function manualTurn() {
+    if(advancing){advancing=false;return;}
     if (flowing) stopFlow();
     if (performance.now() - lastManualTurn < 300 || turnInProgress) return;
     lastManualTurn = performance.now();
@@ -459,6 +496,7 @@ async function boot() {
       if (game) setState(game);
       ui.showCommand(true);
       mapApi.fitAll();
+      if(game?.council?.realm?.prologue&&!game.council.realm.prologue.done)councilDesk.open("realm");
     }
   });
   $("back-to-title").onclick=()=>{

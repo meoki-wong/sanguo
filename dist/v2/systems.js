@@ -794,6 +794,7 @@ export function proposeDeal(world, state, targetFaction, deal = {}) {
 
 // ===== 5. 二期 AI 工事修筑 & 合纵连横 =====
 
+import {intelligence} from "./recon.js";
 export function planAiPhase2Dekad(world, state) {
   ensurePhase2State(state);
   const playerCitiesCount = Object.values(state.cities).filter((c) => c.owner === state.player).length;
@@ -820,7 +821,7 @@ export function planAiPhase2Dekad(world, state) {
           const isPass = roadTerrain(c.key, nb) === "pass";
           const nonRiverBias = pers.preferFort && pers.preferFort !== "water_fort" ? pers.preferFort : "tower";
           const kind = isRiver && fac.treasury >= 22 ? "water_fort" : isPass ? "gate" : nonRiverBias;
-          const score = enemy.troops + (enemy.owner === state.player ? 500 : 0) + (isPass ? 400 : 0);
+          const score = (state.council?.realm?intelligence(state,fk,enemy).number:enemy.troops + (enemy.owner === state.player ? 500 : 0)) + (isPass ? 400 : 0);
           if (!bestEdge || score > bestEdge.score) {
             bestEdge = { a: c.key, b: nb, kind, score };
           }
@@ -846,7 +847,7 @@ export function planAiPhase2Dekad(world, state) {
     }
 
     // Defensive coalition truce when player dominates (>= 14 cities)
-    if (playerCitiesCount >= 14 && (state.turn % 6 === 0)) {
+    if (!state.council?.realm && playerCitiesCount >= 14 && (state.turn % 6 === 0)) {
       for (const otherFk of Object.keys(state.factions)) {
         if (otherFk === state.player || otherFk === fk) continue;
         if (activeTreaty(state, fk, otherFk)) continue;

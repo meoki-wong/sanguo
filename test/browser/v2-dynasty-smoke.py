@@ -66,8 +66,9 @@ def play(browser,url,w,h,case):
         assert any(c.get("decoyUntil") for c in save(p)["cities"].values())
     close()
     for t in range(1,37):
+        p.wait_for_timeout(315)  # Observe the 300 ms double-tap guard.
         hit("#advance-dekad")
-        p.wait_for_timeout(360)
+        p.wait_for_function("([key,turn]) => JSON.parse(localStorage.getItem(key)).turn >= turn && !document.querySelector('#advance-dekad').disabled", arg=[suite["suite"]["slot"],t], timeout=5000)
         state=save(p)
         assert state["turn"]==t,(year,side,t,state["turn"],errors)
     p.reload()

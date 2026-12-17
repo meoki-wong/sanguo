@@ -1,3 +1,4 @@
+import {sighting} from "./signals.js";
 import {govern} from "./regency.js";
 import {commitments,issueCouncilPlan,recommendedMandates,report} from "./national-council.js";
 import {estimateFactionEconomy} from "./court.js";
@@ -70,6 +71,10 @@ export function installRegime(world,s,mode,aim="balance",profile){
   Object.assign(d,{mode,aim,profile});
   n=equipPlan(n);
   n=govern(world,n,mode==="personal"?"direct":mode==="marshal"?"limited":"full");
+  if(n.council.realm){
+    n.council.realm.orders.trade=["commerce","remote"].includes(aim);
+    n.council.realm.orders.talent=aim==="scholars";
+  }
   n.council.dynasty.mode=mode;
   n.council.dynasty.managed=mode!=="personal";
   return n;
@@ -89,8 +94,9 @@ export function openMonth(s){
 }
 function resolveThreat(world,s,c){
   const hostile=cityByKey(world,c.key).links.map(k=>s.cities[k]).filter(a=>isHostileV2(s,c.owner,a.owner));
-  const border=Math.max(0,...hostile.map(a=>Math.round(a.troops/500)*500));
-  return {c,need:Math.min(3600,Math.floor(border*.94)+(hostile.length>1?500:0))-c.troops};
+  const border=Math.max(0,...hostile.map(a=>Math.round(sighting(s,c.owner,a).number/500)*500));
+  const protect=s.council.realm?.orders.guard&&s.council.transitions?.[c.key]?.finished===null?650:0;
+  return {c,need:protect+Math.min(3600,Math.floor(border*.94)+(hostile.length>1?500:0))-c.troops};
 }
 // Only shift reserves by paying for an actual march. Do not strip a threatened donor.
 export function reserveOrder(world,s,events,dispatch,spend){
@@ -135,7 +141,7 @@ export function watchCouncil(world,s,events){
     const preference=d.aim==="north"&&/河北|中原/.test(c.region)||d.aim==="han"&&k===s.emperorCity;
     const p=warPlan(world,s,k,"concert");
     const opportunity=(d.aim==="remote"?f.fatigue||0:0)*30;
-    return {k,ready:!p.stop,score:p.total+opportunity-c.troops+(preference?9000:0)};
+    return {k,ready:!p.stop,score:p.total+opportunity-sighting(s,s.player,c).number+(preference?9000:0)};
   }).filter(x=>x.ready).sort((a,b)=>b.score-a.score);
   if(!priorities.length)return s;
   const id=priorities[0].k;

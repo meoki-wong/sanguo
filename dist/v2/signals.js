@@ -1,7 +1,9 @@
+import {intelligence} from "./recon.js";
 import {cityByKey,cityNameV2,hashStr,isHostileV2} from "./constants.js";
 import {report} from "./national-council.js";
 
 export function sighting(s,viewer,c){
+  if(s.council?.realm)return c.report||intelligence(s,viewer,c);
   const d=s.council?.dynasty;
   if(!d||viewer===c.owner||viewer===s.player&&(d.scouts[c.key]>=s.turn||
     s.spies?.some(x=>x.cityKey===c.key&&x.infiltration>=30)))return {number:c.troops,exact:true};
@@ -40,7 +42,7 @@ export function enemyRuses(world,s,events){
   for(const [fk,plan] of Object.entries(s.council.plans||{})){
     const f=s.factions[fk],c=s.cities[plan.base];
     if(!f||!c||c.owner!==fk||f.treasury<100||c.decoyUntil>=s.turn||s.sieges[c.key]||!["recover","muster"].includes(plan.kind))continue;
-    if(!cityByKey(world,c.key).links.some(k=>isHostileV2(s,fk,s.cities[k].owner)&&s.cities[k].troops>c.troops*1.2))continue;
+    if(!cityByKey(world,c.key).links.some(k=>isHostileV2(s,fk,s.cities[k].owner)&&sighting(s,fk,s.cities[k]).number>c.troops*1.2))continue;
     f.treasury-=18;c.decoyOwner=fk;c.decoyUntil=s.turn+8;
     if(s.council.dynasty.scouts[c.key]>=s.turn)report(s,events,"scout",c.key,cityNameV2(world,c.key)+"多树旌旗，斥候识破疑兵。");
   }
@@ -48,5 +50,6 @@ export function enemyRuses(world,s,events){
 
 export function countReport(s,c){
   const info=sighting(s,s.player,c);
+  if(info.at===null)return "未探明";
   return (info.exact?"":"约 ")+info.number.toLocaleString();
 }
