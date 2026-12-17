@@ -27,7 +27,7 @@ export function observations() {
   };
   const diagnostics=()=>{
     if(!rows)return;
-    const result={edition:"山河与人心",schema:1,input:matchMedia("(pointer:coarse)").matches?"touch":"precise",
+    const result={edition:"天下权衡",schema:1,input:matchMedia("(pointer:coarse)").matches?"touch":"precise",
       counts:Object.fromEntries(Object.keys(labels).map(k=>[k,Number(rows[k])||0])),
       ordinary:digest("ordinary"),combat:digest("combat")};
     const a=document.createElement("a");

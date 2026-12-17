@@ -1,0 +1,92 @@
+/* Shared manuscript and map inspector. Restore light ink on dark surfaces. */
+.folio-bar,.folio-prior,.folio-menu{display:none}
+.quanheng :is(.v2-dialog,#v2-inspector,.v2-handle-toggle,.v2-top-left,.v2-alert-strip){
+ --ink:#f4ecda;--ink-muted:#cedad3;--gold:#efc989;--jade:#83d4b3;--border:#49615a;--border-strong:#ae925f;--panel:#122521;--panel-soft:#1b332f;
+ color:var(--ink);font-variant-numeric:tabular-nums
+}
+.quanheng dialog.folio[open]{
+ position:fixed;inset:0;margin:auto;width:min(884px,96vw);height:min(760px,93dvh);max-height:96dvh;
+ border:1px solid #9b8459;background:#10221f;box-shadow:0 32px 95px #020805aa;
+ padding:0;border-radius:6px;overflow:hidden
+}
+.quanheng dialog.folio::backdrop{background:#031310ad;backdrop-filter:blur(3px)}
+.quanheng dialog.folio :is(.national-shell,.v2-dialog-shell){
+ display:flex;flex-direction:column;height:100%;width:100%;max-height:none;padding:0;gap:0;margin:0;overflow:hidden
+}
+.quanheng .folio .v2-dialog-head{
+ flex:none;padding:12px 18px;min-height:0;display:flex;align-items:center;gap:10px;
+ background:linear-gradient(100deg,#112b28 15%,#112722ba),url(../assets/mandate.webp) center 42%/cover;
+ border-bottom:1px solid #9e8351
+}
+.quanheng .folio .v2-dialog-head :is(h2,#court-title){color:#ffe4ab;font:700 21px/1.25 STSong,SimSun,serif}
+.quanheng .folio .v2-dialog-head :is(.v2-dialog-sub),.quanheng .folio:has(.folio-menu:not([hidden])) :is(.v2-tabs,.national-tabs,#court-title,#national-title){display:none!important}
+.quanheng .folio .v2-dialog-head [data-close],.quanheng .folio [data-national-close]{margin-left:auto;flex:none}
+.quanheng .folio :is(button,select,input:not([type=checkbox],[type=range],[type=radio])),.quanheng #v2-inspector :is(button,select){
+ min-height:44px;min-width:0;max-width:100%;font-size:15px;touch-action:manipulation;border-radius:4px
+}
+.quanheng .folio .folio-menu:not([hidden]){
+ display:block;flex:0 1 220px;width:100%;font-size:17px;font-weight:700;color:#ffdf9c;background:#182d2a;
+ border:1px solid #947d55;letter-spacing:.06em;padding:0 10px
+}
+.quanheng .folio :is(.national-body,.v2-dialog-body),.quanheng #v2-inspector #inspector-body{
+ flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+ scrollbar-width:none;overflow-anchor:none;scroll-behavior:auto;display:flex;flex-direction:column;gap:12px;padding:14px;
+ background:linear-gradient(118deg,#162d2a,#101f1e)
+}
+.quanheng .folio :is(.national-body,.v2-dialog-body)>*,.quanheng #inspector-body>*{flex-shrink:0;min-width:0}
+.quanheng .folio :is(.national-body,.v2-dialog-body)::-webkit-scrollbar,.quanheng #inspector-body::-webkit-scrollbar{display:none}
+.quanheng :is(.folio,#v2-inspector) :is(.v2-card,.national-card,.v2-list-item,.v2-office-slot){
+ background-color:#1a322f;border:1px solid #48645b;border-radius:5px;min-width:0;max-width:100%
+}
+.quanheng :is(.folio,#v2-inspector) :is(.v2-card h3,.national-card h3,.v2-card-head strong){color:#f2d299;font-size:17px;line-height:1.45}
+.quanheng :is(.folio,#v2-inspector) :is(.v2-badge,.v2-muted,.national-copy,.v2-dialog-sub){color:#c8d8cf;font-size:14px;line-height:1.55}
+.quanheng :is(.folio,#v2-inspector) .v2-badge{background:#243f37;white-space:normal}
+.quanheng :is(.folio,#v2-inspector) :is(.v2-select,select:not(.folio-menu),input:not([type=checkbox],[type=radio],[type=range])){
+ border:1px solid #677f71;background-color:#0d201e;color:#f3ebd4;font-size:16px;min-width:0;max-width:100%
+}
+.quanheng :is(.folio,#v2-inspector) .v2-btn.secondary{background:#274842;border-color:#62837a;color:#eff8ec}
+.quanheng :is(.folio,#v2-inspector) :is(.v2-btn.quiet,.folio-prior,.folio-bar button,.folio-bar select){
+ color:#f7e6c3;border:1px solid #8a8366;background:#203c37;padding:4px 10px;font-size:15px;white-space:nowrap
+}
+.quanheng :is(.folio,#v2-inspector) button:not(:disabled):hover{border-color:#dbbd79}
+.quanheng :is(.folio,#v2-inspector) :focus-visible{outline:2px solid #ffda8b;outline-offset:-2px}
+.quanheng .folio .folio-prior:not([hidden]){display:block;flex:none}
+.quanheng .folio .folio-bar,.quanheng.qh-advanced #v2-inspector[data-mode=object]:not([data-collapsed=true]) .folio-bar{
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;flex:none;gap:8px;
+ border-top:1px solid #9279518a;padding:8px 14px;background:#102421
+}
+.quanheng .folio-bar select{min-height:44px;width:100%;text-align:center;border-radius:4px}
+.quanheng .folio-bar button:disabled{opacity:.48;cursor:default}
+.quanheng .folio :is(.national-status,#slot-status):empty{display:none}
+.quanheng .folio :is(.national-status,#slot-status):not(:empty){padding:6px 13px;color:#f7d798;flex:none;margin:0}
+.quanheng .folio .v2-card-head{flex-wrap:wrap}
+.quanheng .folio .v2-card-head h3{min-width:0;flex:1 1 150px}
+.quanheng #v2-inspector:not([data-collapsed=true]){display:flex;flex-direction:column;overflow:hidden}
+.quanheng #command-subject{color:#ffdfa1}
+.quanheng dialog.folio :is(button,select,input:not([type=checkbox],[type=radio],[type=range])),
+.quanheng #v2-inspector :is(button,select){min-height:44px!important}
+.quanheng :is(.folio,#v2-inspector) .v2-office-card{background:#142823;border-color:#456058}
+.quanheng :is(.folio,#v2-inspector) .v2-office-card strong{color:#f0d29b}
+.quanheng :is(.folio,#v2-inspector) .v2-office-card.locked{opacity:.8}
+.quanheng :is(.folio,#v2-inspector) .v2-office-card .v2-muted{font-size:14px!important}
+.quanheng dialog.folio[open] :is(.national-shell,.v2-dialog-shell){height:100%!important;max-height:none!important}
+.entry-leaf .entry-credits{color:#e0c285;font-size:15px;padding:10px 0;min-height:44px;text-align:center;text-underline-offset:4px}
+.quanheng #city-sections button{min-width:0;padding:0 2px;font-size:14px}
+.quanheng #v2-inspector #command-bar button{flex-shrink:0}
+.quanheng .folio #back-to-title{white-space:nowrap}
+@media(max-width:640px),(max-height:500px){
+ .quanheng dialog.folio[open]{width:100vw!important;max-width:100vw!important;height:100dvh!important;max-height:100dvh!important;inset:0!important;margin:0!important;border:none;border-radius:0;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+ .quanheng .folio .v2-dialog-head{padding:7px 10px;gap:6px}
+ .quanheng .folio .v2-dialog-head button{padding:3px 9px;font-size:14px}
+ .quanheng .folio .folio-menu:not([hidden]){flex:1;min-width:0;width:auto;padding:0 4px;font-size:16px}
+ .quanheng .folio :is(.national-body,.v2-dialog-body),.quanheng #v2-inspector #inspector-body{padding:10px;gap:9px}
+ .quanheng :is(.folio,#v2-inspector) .folio-bar{gap:5px!important;padding:6px 9px!important}
+ .quanheng :is(.folio,#v2-inspector) .folio-bar button{font-size:14px;padding:2px 6px}
+ .quanheng .folio .v2-dialog-head:has(#back-to-title) .folio-prior{display:none}
+ .quanheng .folio #back-to-title{padding-inline:5px}
+ .quanheng #v2-inspector:not([data-collapsed=true]){height:min(70dvh,640px);max-height:calc(100dvh - var(--topbar-h) - var(--qnav,62px))}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .quanheng #v2-inspector:not([data-collapsed=true]){height:100%;max-height:100%}
+}

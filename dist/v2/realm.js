@@ -268,11 +268,13 @@ export function validRealm(s){
       v.reports&&Object.entries(v.reports).every(([id,z])=>city(id)&&z&&faction(z.owner)&&num(z.amount)&&num(z.at)&&z.at<=s.turn)&&array(v.house,12)&&array(v.court,4))&&
     array(r.cargo,12)&&new Set(r.cargo.map(t=>t?.id)).size===r.cargo.length&&r.cargo.every(t=>t&&city(t.from)&&city(t.to)&&
       faction(t.seller)&&faction(t.buyer)&&t.seller!==t.buyer&&num(t.size)&&num(t.price)&&t.size<=45&&t.price<=16&&num(t.due)&&t.due>s.turn&&t.due<=s.turn+3)&&
-    (r.writs===undefined||array(r.writs,32)&&r.writs.every(v=>v&&num(v.turn)&&v.turn<=s.turn&&num(v.id)&&typeof v.verb==="string"&&v.verb.length<=120&&Number.isFinite(v.coins)&&Number.isFinite(v.grain)))&&
+    (r.writs===undefined||array(r.writs,32)&&r.writs.every(v=>v&&num(v.turn)&&v.turn<=s.turn&&num(v.id)&&typeof v.verb==="string"&&v.verb.length<=120&&Number.isFinite(v.coins)&&Number.isFinite(v.grain)&&
+      (v.delegated===undefined||typeof v.delegated==="boolean")))&&
     array(r.leagues,44)&&r.leagues.every(t=>t&&array(t.roles,2)&&t.roles.length===2&&array(t.sides,2)&&t.sides.length===2&&
       t.sides.every(faction)&&faction(t.enemy)&&num(t.until)&&(t.indemnity===undefined||t.indemnity===12)&&(!t.bid||num(t.bid.until)&&t.bid.until<=t.until&&num(t.bid.cost)&&t.bid.cost>=18&&t.bid.cost<=52)&&
       t.roles.every(o=>o&&t.sides.includes(o.side)&&city(o.base)&&["lead","cover","grain"].includes(o.task)&&
         (o.existing==null||Array.isArray(o.existing))&&(o.pledged==null||num(o.pledged)&&o.pledged<=2000)))&&
-    (r.prologue==null||num(r.prologue.cash)&&num(r.prologue.food)&&num(r.prologue.seats)&&(r.prologue.done==null||typeof r.prologue.done==="boolean"))&&
+    (r.prologue==null||num(r.prologue.cash)&&num(r.prologue.food)&&num(r.prologue.seats)&&(r.prologue.done==null||typeof r.prologue.done==="boolean")&&
+      (r.prologue.run==null||typeof r.prologue.run==="string"&&/^\d{1,10}-\d{1,10}-\d{1,10}$/.test(r.prologue.run)))&&
     validMandate(s)&&validProjects(s)&&array(r.news,20)&&array(r.bids,10)&&array(r.balances,12)&&array(r.history,36)&&r.aftermath&&typeof r.aftermath==="object");
 }

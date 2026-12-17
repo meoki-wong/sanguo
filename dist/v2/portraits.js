@@ -4,15 +4,15 @@ import { factionColor } from "./constants.js";
 import { officerArchetype } from "./treasures.js";
 
 export const HERO_PORTRAIT_FILES = {
-  曹操: "caocao.jpg",
-  刘备: "liubei.jpg",
-  孙权: "sunquan.jpg",
-  诸葛亮: "zhugeliang.jpg",
-  关羽: "guanyu.jpg",
-  吕布: "lvbu.jpg",
-  周瑜: "zhouyu.jpg",
-  赵云: "zhaoyun.jpg",
-  张飞: "zhangfei.jpg",
+  曹操: "caocao.webp",
+  刘备: "liubei.webp",
+  孙权: "sunquan.webp",
+  诸葛亮: "zhugeliang.webp",
+  关羽: "guanyu.webp",
+  吕布: "lvbu.webp",
+  周瑜: "zhouyu.webp",
+  赵云: "zhaoyun.webp",
+  张飞: "zhangfei.webp",
 };
 
 function escAttr(s = "") {
@@ -25,7 +25,7 @@ export function heroPortraitUrl(name = "") {
 }
 
 /**
- * 渲染名将水墨头像（12大名将使用水墨肖像画 + 优雅印章兜底，其余百余将领使用国风朱文将印徽卡）
+ * 渲染名将水墨头像（九位名将使用原创肖像画 + 优雅印章兜底，其余百余将领使用国风朱文将印徽卡）
  */
 export function renderOfficerAvatarHtml(officerOrName, factionKey = null, { size = "md", extraClass = "" } = {}) {
   const isObj = officerOrName && typeof officerOrName === "object";

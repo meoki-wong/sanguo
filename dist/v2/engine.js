@@ -1620,7 +1620,7 @@ function resolveSieges(world, state, events) {
   }
 }
 
-import {settleLocalOrder,guardPledge,diversion} from "./balance-of-power.js";
+import {settleLocalOrder,guardPledge,diversion,owedCampaign} from "./balance-of-power.js";
 
 function applyMonthlyGovernance(world, state, events, journal) {
   settlePopulation(world, state);
@@ -1855,8 +1855,17 @@ function planAiDekad(world, state, events) {
     // 2. Priority defense: rescue own besieged cities!
     const besiegedMine = state.council ? threatsTo(state,ownedCities).map(t=>t.city) :
       ownedCities.filter((c) => state.sieges[c.key]);
-    const muster = musterTarget(state, fk);
-    if (!besiegedMine.length && muster && account.grain >= 95 && !myArmies.length && state.turn % 3 === 0) besiegedMine.push(muster);
+    const promise = owedCampaign(state,fk);
+    // A reorganising army may move reserves on its own roads. Recovery still
+    // blocks all offensive orders and actual relief always takes precedence.
+    const regroup = promise && account.regroup && account.fatigue<28 && account.treasury>=55 &&
+      ownedCities.every(c=>c.publicOrder>=50&&!(c.unrest>=30))&&!myArmies.some(a=>a.supplyCut);
+    const muster = musterTarget(state, fk, Boolean(regroup));
+    const staging = promise && (regroup || strategy?.kind==="muster"&&state.turn%3===0) && state.cities[strategy?.target]?.owner===promise.enemy &&
+      account.grain>=130 && !myArmies.some(a=>a.stance==="reinforce"||a.supplyCut) &&
+      myArmies.length+1<maxAiArmies && !besiegedMine.length && (strategy.kind!=="recover"||regroup);
+    if (!besiegedMine.length && muster && account.grain >= 95 &&
+        (staging || strategy?.kind!=="recover" && !myArmies.length && state.turn % 3 === 0)) besiegedMine.push(muster);
     let dispatchedThisTurn = false;
     for (const cryCity of besiegedMine) {
       if (state.armies.some((a) => a.faction === fk && a.targetCity === cryCity.key && a.stance === "reinforce")) continue;
@@ -1872,7 +1881,8 @@ function planAiDekad(world, state, events) {
         const troops = response?.troops ?? clamp(Math.round((helper.troops - (state.council ? expeditionGarrison(state, helper) : 450)) * 0.65), 400, 1600);
         const distance = state.council ? computeMarchDekads(world, [helper.key, cryCity.key], helper.troopType, state.weather, helperOff, "changshe") : 0;
         const grain = response?.grain ?? (state.council ? campaignMarchGrain(troops, distance, true, state.weather) : 10);
-        if (account.grain < grain) continue;
+        if (account.grain < grain || gather && staging &&
+            (account.grain-grain<95 || state.turn+response.eta+1>promise.until)) continue;
         if(helper.troops-troops<guardPledge(state,helper))continue;
         helper.troops -= troops;
         if (helper.commander === helperOff.key) helper.commander = null;
@@ -1929,6 +1939,7 @@ function planAiDekad(world, state, events) {
           continue;
         }
         const score = plan.advantage - plan.forecast.dekads * .025 + (strategy?.target === target.key ? .55 : 0)
+          + (promise?.enemy===target.owner ? 1.2 : 0)
           - trust(state, fk, target.owner) / 150
           + (!state.council?.realm && target.owner === state.player && state.coalitionAlertLevel > 0 ? .1 : 0);
         const option={from:c,to:target,off,score,troops,forecast:plan.forecast,reserve:plan.reserve};

@@ -109,7 +109,7 @@ function esc(str = "") {
   }[m]));
 }
 
-export function createUiV2({ world, sound, getState, setState, mapApi, openNational, onNewGame }) {
+export function createUiV2({ world, sound, getState, setState, mapApi, openNational, onNewGame, locateObject }) {
   let selectedCity = null;
   let selectedArmyId = null;
   let selectedEdge = null; // { edgeKey, aKey, bKey }
@@ -2593,7 +2593,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       body.querySelectorAll("[data-jump-city]").forEach((btn) => {
         btn.addEventListener("click", () => {
           closeDialogSafe(dialog);
-          selectCity(btn.dataset.jumpCity, { expandMobile: true, focusMap: true });
+          if(!locateObject?.("city",btn.dataset.jumpCity))selectCity(btn.dataset.jumpCity, { expandMobile: true, focusMap: true });
         });
       });
     } else if (courtTab === "roster") {
@@ -2775,7 +2775,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       body.querySelectorAll("[data-cmd-army]").forEach((btn) => {
         btn.addEventListener("click", () => {
           closeDialogSafe(dialog);
-          selectArmy(btn.dataset.cmdArmy, true);
+          if(!locateObject?.("column",btn.dataset.cmdArmy))selectArmy(btn.dataset.cmdArmy, true);
         });
       });
       body.querySelectorAll("[data-cap]").forEach((btn) => {

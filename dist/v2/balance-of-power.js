@@ -1,4 +1,17 @@
-import {clamp,cityByKey,isHostileV2} from "./constants.js";
+import {activeTreaty,clamp,cityByKey,isHostileV2} from "./constants.js";
+
+// Promise and delivery are different. Only a funded, live undertaking can
+// divert reserves from the normal monthly muster. Never count a pre-war column.
+export function owedCampaign(s,side) {
+  for(const pact of s.council?.realm?.leagues??[]){
+    const lead=pact.roles.find(x=>x.side===side&&x.task==="lead"&&!x.done);
+    if(!lead||pact.until<=s.turn||!activeTreaty(s,...pact.sides)||
+      !pact.roles.some(x=>x.task==="grain"&&x.done)||!isHostileV2(s,side,pact.enemy))continue;
+    if(s.armies.some(a=>a.faction===side&&a.troops>=400&&!a.supplyCut&&
+        ["attack","besiege","engaged"].includes(a.stance)&&!lead.existing?.includes(a.id)&&s.cities[a.targetCity]?.owner===pact.enemy))continue;
+    return pact;
+  }
+}
 
 // Population, mobilization and war damage are stocks. Good officials improve the
 // sustainable level of order instead of giving an uncapped monthly bonus.

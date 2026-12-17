@@ -131,9 +131,9 @@ export function reviewStrategies(world, state, events) {
 }
 
 // No free reinforcements. A concentration uses the same march and relief orders as a siege.
-export function musterTarget(state, fk) {
+export function musterTarget(state, fk, reorganising=false) {
   const plan = state.council?.plans?.[fk];
-  if (!plan || !["balance","muster","march"].includes(plan.kind)) return null;
+  if (!plan || !["balance","muster","march"].includes(plan.kind)&&!(reorganising&&plan.kind==="recover")) return null;
   const base = state.cities[plan.base];
   if (!base || base.owner !== fk || base.troops >= Math.min(6500,Math.max(2900,(state.cities[plan.target]?sighting(state,fk,state.cities[plan.target]).number:0)*1.9+750)) || state.sieges[plan.base]) return null;
   return base;

@@ -3,6 +3,8 @@ import {remember,trust} from "./strategy.js";
 import {councilBalance,fundCouncilWork,report} from "./national-council.js";
 
 import {preparePledge,militaryProof} from "./balance-of-power.js";
+import {intelligence} from "./recon.js";
+import {gatherBehindLine,threatsTo} from "./general-staff.js";
 const military=new Set(["attack","besiege","engaged"]);
 const name=(s,k)=>s.factions[k].name;
 const alive=(s,k)=>Object.values(s.cities).some(c=>c.owner===k);
@@ -184,7 +186,11 @@ function fulfill(world,s,events){
       if(role.done)role.deliveredAt=s.turn;
       if(!role.done&&role.task==="lead"&&sides.includes(s.player)){
         const plan=s.council.plans?.[k];
-        role.dispatch=({relieve:"本土告急，先行回援",recover:"损兵缺粮，休整中",muster:"正在集结",march:"等待出兵条件",balance:"正在权衡多线",trade:"未找到进路"})[plan?.kind]||"尚待军府回报";
+        const base=s.cities[plan?.base];
+        const stage=base?.owner===k&&s.armies.some(a=>a.faction===k&&a.targetCity===base.key&&a.stance==="reinforce");
+        role.dispatch=stage&&plan.kind!=="relieve"
+          ?(plan.kind==="recover"?"失地整军，调预备队至":"预备队正开赴")+cityNameV2(world,base.key)
+          :({relieve:"本土告急，先行回援",recover:"损兵缺粮，休整中",muster:"正在集结",march:"等待出兵条件",balance:"正在权衡多线",trade:"未找到进路"})[plan?.kind]||"尚待军府回报";
       }
     }
     const dissolved=!alive(s,enemy)||sides.some(k=>!alive(s,k));
@@ -214,15 +220,33 @@ function fulfill(world,s,events){
 export function proposals(world,s){
   const p=s.player,r=s.council.realm;
   if(!r||r.leagues.some(t=>t.sides.includes(p))||s.council.mode==="direct")return [];
-  const possible=[];
+  const possible=[],estimates=new Map();
   for(const line of roads(world,s,p)){
     const k=line.buyer;
     if(engaged(s,p,k)||activeTreaty(s,p,k)||trust(s,k,p)<-15||r.leagues.some(t=>t.sides.includes(k)))continue;
-    const edge=roads(world,s,k).find(x=>x.buyer!==p&&isHostileV2(s,p,x.buyer)&&isHostileV2(s,k,x.buyer)&&capability(s,k,x.from));
-    if(!edge||free(s,k).coins<12)continue;
-    possible.push({...line,enemy:edge.buyer,base:edge.from,id:[line.from,line.to,edge.from,edge.buyer].join("/")});
+    if(free(s,k).coins<12)continue;
+    if(!estimates.has(k)){
+      const towns=Object.values(s.cities).filter(c=>c.owner===k);
+      const busy=threatsTo(s,towns).length||towns.some(c=>c.unrest>=30||c.publicOrder<50)||
+        s.armies.some(a=>a.faction===k&&a.supplyCut);
+      const bids=new Map();
+      for(const edge of roads(world,s,k)){
+        const enemy=edge.buyer,base=s.cities[edge.from];
+        if(enemy===p||!isHostileV2(s,p,enemy)||!isHostileV2(s,k,enemy)||!capability(s,k,base.key))continue;
+        const help=gatherBehindLine(world,s,k,towns,base);
+        const strength=intelligence(s,k,s.cities[edge.to]).number;
+        const score=base.troops-800+(help?.troops||0)*.85-strength*1.15+Math.min(1300,(towns.length-1)*175)
+          -(busy?2600:0)-(s.factions[k].fatigue||0)*34;
+        const estimate=busy?"本土告急，回援优先":score< -550?"兵力吃紧，宜选牵制":score<600?"需合兵，出征有风险":"兵源充足，可筹备出兵";
+        const prior=bids.get(enemy);
+        if(!prior)bids.set(enemy,{enemy,base:base.key,score,estimate});
+        else if(score>prior.score)Object.assign(prior,{score,estimate});
+      }
+      estimates.set(k,[...bids.values()]);
+    }
+    for(const bid of estimates.get(k))possible.push({...line,...bid,id:[line.from,line.to,bid.base,bid.enemy].join("/")});
   }
-  return possible;
+  return possible.sort((a,b)=>b.score-a.score);
 }
 export function ratify(world,s,id,smaller=false){
   const n=structuredClone(s),x=proposals(world,n).find(t=>t.id===id);

@@ -96,7 +96,8 @@ export function createCouncilDesk(world, api) {
   }
 
   function leave(callback, ...args) {
-    dialog.close();
+    const nested=api.getState().council?.realm&&[api.offices,api.fronts,api.foreign,api.journal,api.cabinet].includes(callback);
+    if(!nested)dialog.close();
     callback(...args);
   }
 

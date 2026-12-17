@@ -113,7 +113,7 @@ export function gatherBehindLine(world,s,fk,towns,base){
     if(!route||route.slice(1).some(k=>s.sieges[k]||s.cities[k].owner!==fk))continue;
     const time=computeMarchDekads(world,route,c.troopType,s.weather,helperOff,"changshe");
     const grain=campaignMarchGrain(troops,time,true,s.weather);
-    if(s.factions[fk].grain>=grain+65)pool.push({helper:c,helperOff,route,troops,grain,score:troops-time*140});
+    if(s.factions[fk].grain>=grain+65)pool.push({helper:c,helperOff,route,troops,grain,eta:time,score:troops-time*140});
   }
   return pool.sort((a,b)=>b.score-a.score)[0];
 }

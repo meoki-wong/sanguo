@@ -1,5 +1,6 @@
 // 经略三国 8.0 — 兵法战术会战沙盘（战前阵型克制 + 险关/江渡/平野地形宽度 + 敌将蓄力破招反制 + 士气炸营）
 
+import {drill,environment,motion,volleys} from "./formation-motion.js";
 import {rampart,unitDetail,siegeEngine} from "./terrain-details.js";
 import {
   TROOP_TYPES, cityByKey, cityNameV2, clamp, factionColor, factionNameV2, roadTerrain,
@@ -477,6 +478,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
   const landscape=art("century-battlefield.webp");
   const gate=spec.kind==="siege"?art("gatehouse.webp"):null;
   const field=terrain==="plain"?art("autumn-field.webp"):null;
+  const crossing=terrain==="river"&&spec.kind!=="siege"?art("river-front.webp"):null;
+  const fleet=crossing?art("warships.webp"):null;
   const hosts=art("ranks.webp");
   const engines=art("engines.webp");
   const formations=art("battle-formations.webp");
@@ -527,7 +530,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
   };
 
   // Visual formation positioning based on chosen stance (锋矢 / 鹤翼 / 方圆)
-  const lanes = terrain === "pass" ? [118, 152, 184, 216, 248] : [86, 138, 188, 240, 290];
+  const lanes = terrain === "pass" ? [118, 152, 184, 216, 248] :
+    !isSiege&&terrain==="river"?[113,162,209,257,309]:[86,138,188,240,290];
   const pIcon = pElite?.icon || TROOP_TYPES[spec.playerSide.troopType]?.icon || "🛡️";
   const eIcon = eElite?.icon || TROOP_TYPES[spec.enemySide.troopType]?.icon || "🛡️";
 
@@ -564,12 +568,15 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     sim.callouts.push({ text:text.replace(/[\p{Extended_Pictographic}\uFE0F]/gu,"").trim(), x, y, color, big, age: 0, dur: big ? 1.85 : 1.2 });
   }
 
+  // Keep replay particles independent of frame rate and the campaign's random stream.
+  let fx=0x479632;
+  const visualRandom=()=>((fx=(Math.imul(1664525,fx)+1013904223)>>>0)/4294967296);
   function addBurst(x, y, color, count = 14, radius = 36) {
     if(!ctx)return;
     for (let i = 0; i < count; i += 1) {
-      const a = (Math.PI * 2 * i) / count + Math.random() * 0.35;
-      const spd = 28 + Math.random() * radius * 1.9;
-      sim.vfx.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, r: 2.2 + Math.random() * 3.2, color, age: 0, dur: 0.45 + Math.random() * 0.4 });
+      const a = (Math.PI * 2 * i) / count + visualRandom() * 0.35;
+      const spd = 28 + visualRandom() * radius * 1.9;
+      sim.vfx.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, r: 2.2 + visualRandom() * 3.2, color, age: 0, dur: 0.45 + visualRandom() * 0.4 });
     }
   }
 
@@ -729,26 +736,14 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const targetX = flank?clashX+76:clashX+(sq.side==="player"?-1:1)*(28+stagger);
       sq.y=lanes[sq.lane]+(flank?(sq.lane===0?-1:1)*16*Math.sin(pinch*Math.PI/3.5):0);
       const dx = targetX - sq.x;
-      if (Math.abs(dx) > 4) {
+      sq.moving=Math.abs(dx)>4;
+      if (sq.moving) {
         const spd = flank?148:(sq.side === "enemy" && sim.elapsed < sim.ambushSlowUntil) ? 18 : sq.type==="cavalry"?84:58;
         sq.x += Math.sign(dx) * Math.min(Math.abs(dx), spd * sdt);
       }
     }
 
-    if (ctx && Math.random() < sdt * 3.8) {
-      const fromP = Math.random() < 0.52;
-      const side=fromP?"player":"enemy",lane=Math.floor(Math.random()*5);
-      const archer=sim.squads.find(q=>q.side===side&&q.lane===lane);
-      const mark=sim.squads.find(q=>q.side!==side&&q.lane===lane);
-      const siegeShot=archer.type==="siege";
-      const count=archer.type==="archer"?5:siegeShot?1:2;
-      for(let i=0;i<count;i++)sim.projectiles.push({
-        x:archer.x+Math.random()*10-5,y:archer.y-15-i,
-        tx:mark.x+Math.random()*18-9,ty:mark.y-i*2,
-        p:0,stone:siegeShot,
-        color:fromP?"#f7d774":"#ffa16b"
-      });
-    }
+    if(ctx)volleys(sim,tick,isSiege,playerIsAttacker,terrain);
     for (const pr of sim.projectiles) pr.p += sdt * 1.9;
     sim.projectiles = sim.projectiles.filter((pr) => pr.p < 1);
 
@@ -783,8 +778,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       sim.eMorale = clamp(sim.eMorale - ((eDmg / sim.eMaxTroops) * 64 * stBonus.moraleDmgMult * eFat.moralePenalty) / eTr.moraleResist, 0, 100);
       sim.pMorale = clamp(sim.pMorale - ((pDmg / sim.pMaxTroops) * 52 * pFat.moralePenalty) / pTr.moraleResist, 0, 100);
 
-      if (ctx && Math.random() < sdt * 3.2) {
-        addBurst(clashX + (Math.random() - 0.5) * 32, lanes[0] + Math.random() * (lanes[4] - lanes[0]), "#ffd480", 5, 16);
+      if (ctx && visualRandom() < sdt * 3.2) {
+        addBurst(clashX + (visualRandom() - 0.5) * 32, lanes[0] + visualRandom() * (lanes[4] - lanes[0]), "#ffd480", 5, 16);
       }
     }
 
@@ -860,7 +855,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
     const fortress=isSiege&&gate.naturalWidth>0;
-    const scenic = fortress||landscape.naturalWidth > 0;
+    const scenic = fortress||crossing?.naturalWidth||field?.naturalWidth||landscape.naturalWidth>0;
     if (scenic) {
       const [col, row] = isSiege ? [0, 0] : terrain === "river" ? [1, 0] : terrain === "pass" ? [0, 1] : [1, 1];
       const cellW = landscape.naturalWidth / 2;
@@ -881,8 +876,9 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
           ctx.beginPath();ctx.arc(179+Math.sin(i*7)*10+life*47,185-life*100,6+life*21,0,Math.PI*2);ctx.fill();
         }
         ctx.restore();
-      }else if (!isSiege && terrain === "plain" && field.naturalWidth) ctx.drawImage(field,0,0,W,H);
-      else ctx.drawImage(landscape, col * cellW + 1, row * cellH + (cellH - visibleH) * .65, cellW - 2, visibleH, 0, 0, W, H);
+      }else if(crossing?.naturalWidth)ctx.drawImage(crossing,0,0,W,H);
+      else if (!isSiege && terrain === "plain" && field.naturalWidth) ctx.drawImage(field,0,0,W,H);
+      else if(landscape.naturalWidth)ctx.drawImage(landscape, col * cellW + 1, row * cellH + (cellH - visibleH) * .65, cellW - 2, visibleH, 0, 0, W, H);
       const light = ctx.createLinearGradient(0, 0, 0, H);
       light.addColorStop(0, "#1a211b69");
       light.addColorStop(.55, "#171e171a");
@@ -894,8 +890,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     // Terrain-specific tactical geography
     ctx.save();
-    if (scenic) ctx.globalAlpha = isSiege ? 0 : .26;
-    if (terrain === "pass") {
+    if(scenic)environment(ctx,isSiege?"siege":terrain,spec.weather?.key,sim.elapsed);
+    else if (terrain === "pass") {
       // Narrow mountain pass canyon cliffs (visually enforcing combat width!)
       ctx.fillStyle = "rgba(18, 13, 10, 0.86)";
       ctx.beginPath();
@@ -987,7 +983,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     for (const sq of [...sim.squads].sort((a,b)=>a.y-b.y)) {
       const frac = sq.side === "player" ? pAliveFrac : eAliveFrac;
       if (frac <= 0.02) continue;
-      const bob = Math.sin(sim.elapsed * 5 + sq.lane * 1.4) * (sq.type==="navy"?1.4:.45);
+      const afloat=!isSiege&&terrain==="river";
+      const bob=afloat?Math.sin(sim.elapsed*2.8+sq.lane)*1.9:0;
       const routed=(sq.side==="player"?sim.pMorale:sim.eMorale)<25;
       const defending=fortress&&sim.wall>0&&(sq.side==="player")!==playerIsAttacker;
       const wx=163-(sq.y-140)*.153;
@@ -995,21 +992,39 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const sy = sq.y + bob+(defending?-19:0);
 
       ctx.save();
-      ctx.fillStyle = "rgba(0,0,0,0.42)";
-      ctx.beginPath();
-      ctx.ellipse(sx, sy + 14, 20, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-
       const size = (defending?38:49+26*frac)*(.67+sy/(H*1.95));
       // A river port can be besieged on land. Show its crews ashore at the walls.
-      const figure = sq.type === "navy" && (isSiege || terrain !== "river") ? "archer" : sq.type;
+      const figure=afloat?"navy":defending||sq.type==="navy"?"archer":sq.type;
+      const cycle=drill(figure,sq.lane,sq.side==="enemy",tick);
+      const rush=contact&&!routed&&!defending&&figure==="cavalry"?cycle.strike*9:0;
       const useHost = hosts.naturalWidth && engines.naturalWidth && figure !== "navy";
+      if(afloat&&fleet?.naturalWidth){
+        const dir=sq.side==="enemy"?-1:1;
+        const width=size*(sq.type==="navy"?1.46:1.12);
+        ctx.translate(sx-dir*(width*.5-21),sy+7);
+        ctx.scale(dir,1);
+        ctx.rotate(.023*Math.sin(sim.elapsed*2.4+sq.lane));
+        const bow=dir===1?0:615;
+        const ship=(w,x,y)=>ctx.drawImage(fleet,0,bow,1254,611,x,y-w*.487,w,w*.487);
+        if(frac>.68&&sq.type==="navy"&&(committed||dir===-1)){
+          ctx.globalAlpha=.83;
+          ship(width*.77,-width*1.27,-8);
+          ctx.globalAlpha=1;
+        }
+        ctx.save();ctx.scale(1,-.35);ctx.globalAlpha=.16;
+        ship(width,-width*.5,0);ctx.restore();
+        ship(width,-width*.5,0);
+        motion(ctx,"navy",cycle,size,sq.moving,contact,dir===-1,sq.lane,sim.elapsed);
+        canvas.dataset.formations="painted";
+        ctx.restore();continue;
+      }
       if(!useHost)unitDetail(ctx,sx,sy,size,sq,figure,sim.elapsed,frac);
       if (useHost || formations.naturalWidth) {
         const frame = formationFrames[figure] || formationFrames.infantry;
         ctx.save();
         ctx.translate(sx, sy + 9);
         if (sq.side === "enemy") ctx.scale(-1, 1);
+        ctx.translate(rush,0);
         const unitHeight = size * frame[3] / frame[2];
         if (useHost) {
           const blue=sq.side==="enemy";
@@ -1022,12 +1037,15 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
           const ranks=tile===engine||defending||frac<.42?1:frac>.73&&(committed||blue)?3:2;
           for(let j=ranks-1;j>=0;j--){
             const width=size*(1-j*.10);
-            const drift=Math.sin(sim.elapsed*3+sq.lane+j)*2;
+            const pace=sq.moving&&!defending?1:0;
+            const gait=sim.elapsed*(cavalry?13:9)+sq.lane*1.8+j*2.1;
+            const drift=pace*Math.cos(gait)*1.5-(archers?cycle.pull*2:0);
+            const rise=pace*Math.abs(Math.sin(gait))*(cavalry?3.6:1.6);
             const start=-size*(.48+j*.79)+drift+Math.sin(4*sq.lane+j)*size*.14;
-            ctx.fillStyle="rgba(28,22,18,.35)";
-            ctx.beginPath();ctx.ellipse(start+width*.46,-3-j*3,width*.46,width*.11,0,0,Math.PI*2);ctx.fill();
+            ctx.fillStyle="rgba(28,22,18,.24)";
+            ctx.beginPath();ctx.ellipse(start+width*.46,-6-j*3,width*.46,width*.08,0,0,Math.PI*2);ctx.fill();
             const height=width*tile[3]/tile[2];
-            ctx.drawImage(sheet,...tile,start,-height-j*4+Math.sin(sq.lane+j)*4,width,height);
+            ctx.drawImage(sheet,...tile,start,-height-j*4+Math.sin(sq.lane+j)*4-rise,width,height);
           }
           if(!defending&&tile!==engine&&isSiege&&sq.lane===2&&sim.wall>0){
             const w=size*1.65,h=w*engine[3]/engine[2];
@@ -1035,6 +1053,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
           }
         } else if(figure==="siege")siegeEngine(ctx,size,sim.elapsed+sq.lane*.15);
         else ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
+        if(!routed)motion(ctx,figure,cycle,size,sq.moving&&!defending,contact,sq.side==="enemy",sq.lane,sim.elapsed);
         ctx.restore();
         canvas.dataset.formations = "painted";
       } else {
@@ -1050,7 +1069,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     for (const pr of sim.projectiles) {
       const x = pr.x + (pr.tx - pr.x) * pr.p;
-      const y = pr.y + (pr.ty - pr.y) * pr.p - 136*pr.p*(1-pr.p);
+      const y = pr.y + (pr.ty - pr.y) * pr.p - pr.arc*pr.p*(1-pr.p);
       ctx.save();
       if(pr.stone){
         ctx.shadowColor="#271f18";ctx.shadowBlur=5;
@@ -1060,7 +1079,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       ctx.strokeStyle = pr.color;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      const heading=Math.atan2(pr.ty-pr.y-136*(1-2*pr.p),pr.tx-pr.x);
+      const heading=Math.atan2(pr.ty-pr.y-pr.arc*(1-2*pr.p),pr.tx-pr.x);
       ctx.moveTo(x-Math.cos(heading)*13,y-Math.sin(heading)*13);
       ctx.lineTo(x,y);
       ctx.stroke();

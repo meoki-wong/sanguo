@@ -72,6 +72,7 @@ export function createPrivy(world,api){
    select(page,key);
  }
  function back(){
+   api.study.mark("back");
    if(advanced){advanced=false;api.reset();render();return;}
    if(!stack.length){folded=true;render();return;}
    route=stack.pop();info="";folded=false;render();
@@ -186,6 +187,7 @@ export function createPrivy(world,api){
      try{
        const n=fn(s);if(!n?.council?.realm)throw Error("诏令失效。");
        const event={turn:s.turn,id:r.serial,verb,coins:n.factions[p].treasury-f.treasury,grain:n.factions[p].grain-f.grain};
+       if(route.page==="edicts"||route.page==="governor")event.delegated=true;
        const nr=n.council.realm;
        if(next==="treaty")event.treaty=typeof key==="function"?key(n):key;
        if(route.page==="city"||route.page==="relief")event.city=route.key;
@@ -193,6 +195,7 @@ export function createPrivy(world,api){
        nr.writs=[event,...(nr.writs||[])].slice(0,32);
        nr.serial=Math.max(nr.serial,serial+1);
        api.commit(n);
+       if(route.page==="edicts"||route.page==="governor")api.study.mark("delegate");
        if(next==="campaign"&&route.page==="commission"){stack.pop();select(next,key);}
        else if(next==="council")home();
        else if(next)go(next,typeof key==="function"?key(n):key);
@@ -237,7 +240,7 @@ export function createPrivy(world,api){
      action(fronts(s).length?"统筹战区":"议定战役","campaign",()=>go("campaign"),true);
    }else if(page==="deal"){
      const all=proposals(world,s);
-     const available=all.filter((x,i)=>all.findIndex(y=>x.buyer===y.buyer)===i);
+     const available=all.filter((x,i)=>all.findIndex(y=>x.buyer===y.buyer&&x.enemy===y.enemy)===i);
      const offer=all.find(x=>x.id===route.bid)||all[0];
      const kind=route.kind||"attack",amount=kind==="attack"?45:24;
      if(!offer){title("御前会商","暂无可签军约");text("双方需要通商道路、共同敌人和出兵能力。");redirect("处理外交","停战 · 修好","rivals");}
@@ -247,6 +250,8 @@ export function createPrivy(world,api){
        tabs([["attack","请战 45 石"],["cover","牵制 24 石"]],kind,k=>edit("kind",k));
        row("商路",city(offer.from)+" → "+city(offer.to)+" · 三旬");
        row("对方承诺",kind==="attack"?"新派至少 400 兵，持续两旬或接敌":city(offer.base)+"锁兵驻防三旬，保底 1,400");
+       if(kind==="attack")row("军府评估",offer.estimate);
+       if(kind==="cover"&&s.cities[offer.base].troops<1400)text("驻军尚未足额，须先补兵才能连续守备。");
        row("到仓实收",kind==="attack"?"10 钱":"4 钱");
        row("发粮后",room.grain>=amount?"国粮 "+(f.grain-amount)+" · 可拨 "+(room.grain-amount):"委任尚缺 "+(amount-room.grain)+" 石");
        text(kind==="attack"?"交货后到期未出兵，用盟友库底以上现钱赔付，至多 12 钱。中途撤约不赔，召回损耗 6 石。":"交货与守备分开查验。违约影响下次议价，召回损耗 6 石。");
@@ -297,7 +302,10 @@ export function createPrivy(world,api){
      }
    }else if(page==="money"){
      title("户曹　/　"+(gov.managed?"按月调配":"固定额度"),"国库与委任");
-     tabs([["now","本月可用"],["book","上月决算"],["spent","经办明细"]],route.period||"now",k=>edit("period",k));
+     tabs([["now","本月可用"],["book","上月决算"],["spent","经办明细"]],route.period||"now",k=>{
+       edit("period",k);
+       if(k==="book"&&book)api.study.mark("ledger");
+     });
      if(route.period==="book"){
        if(!book)text("首月尚未结束。月末在这里核对实际收入、支出与库存。");
        else{
@@ -646,6 +654,17 @@ export function createPrivy(world,api){
        for(const a of b.aftermath?.sides||[])row(nation(a.faction),"折损 "+a.losses+" 人 · 抚恤 "+a.paid+"/"+a.due+" 钱");
        if(s.cities[b.locationKey])action("定位城池","locate",()=>inspect(b.locationKey),true);
      }
+   }else if(page==="writ"){
+     const e=r.writs?.find(x=>x.id===route.key);
+     title("国史　/　诏令回执",e?.verb||"该令已归档");
+     if(e){
+       row("颁令时间",formatCalendar(s.year,e.turn).short);
+       row("诏令编号","第 "+e.id+" 号");
+       row("即时钱粮",delta(e.coins)+" 钱　"+delta(e.grain)+" 石");
+       text(e.delegated?"权限已变更。州府后续办事按月据实拨付，可在经办明细核对。":"此处只列颁令时国库变化。后续支出记入相应月份。");
+       action("查账","ledger",()=>go("money"),true);
+     }
+     action("返回国史","history",back);
    }else if(page==="history"){
      title(formatCalendar(s.year,s.turn).short,"国史与回执");
      tabs([["writ","诏令"],["news","消息"],["report","战报"]],route.kind||"writ",v=>edit("kind",v));
@@ -660,7 +679,10 @@ export function createPrivy(world,api){
          const label="第 "+e.turn+" 旬",value=e.verb+"　"+delta(e.coins)+" 钱 "+delta(e.grain)+" 石";
          if(e.treaty&&[...r.leagues,...r.history].some(t=>t.id===e.treaty&&t.roles))shortcut(label,value,"treaty",e.treaty);
          else if(e.city&&s.cities[e.city])link(label,value,"writ-"+e.id,()=>inspect(e.city));
-         else row(label,value);
+         else link(label,value,"writ-"+e.id,()=>{
+           if(e.delegated)api.study.mark("receipt");
+           go("writ",e.id);
+         });
        }
        if(!r.writs?.length)text("从此处查阅最近 32 道御前亲令和即时支出。");
        if(r.pursuit)shortcut("三季施政","核对进度","mandate");

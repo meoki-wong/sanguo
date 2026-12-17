@@ -1,0 +1,152 @@
+{
+  "autumn-field.webp": {
+    "sha256": "df669204ca113c4a65bde0b49d106f9281562850635a37c7afe6c2ee7d2592fa",
+    "source": "ImageGen",
+    "original": "exec-c1d95864-a88e-4c56-8c78-f479727809bc.png",
+    "originalSha256": "816c5f55bda86a0b8ac7263f765f1fe50cccb37786adcdc601a7cff2fd6e3af8"
+  },
+  "battle-formations.webp": {
+    "sha256": "304fe2557a73cbe22d871ca98512ce1b12d669d142daa3f0da87678e9a0e79af",
+    "source": "ImageGen",
+    "original": "exec-22efc0b4-46dd-4025-a7d6-f9943e148904.png",
+    "originalSha256": "c46dacf0efe3f0e98edb7c7485d6db44f5256b390cf774b06ea13d1c1bec7460"
+  },
+  "battlefield-atlas.webp": {
+    "sha256": "b6518dba7b8708538db3130cadd4e1b10228ca4e273e2e62466bd883a75336a7",
+    "source": "ImageGen",
+    "original": "exec-c797d9a8-602c-4022-a4d8-5f568a0a072b.png",
+    "originalSha256": "efdd632e53dc5720a74010e3148f66d68f9b15a31322e4080b4010a392b35969"
+  },
+  "battlefield-seasons.webp": {
+    "sha256": "1aa24da3e38843380b88ea18418c88e4c9e0f666a32966a9d3d3f5d002b2b613",
+    "source": "ImageGen",
+    "original": "exec-8e4f4ab4-0f28-454f-bb33-6d977def51e2.png",
+    "originalSha256": "36a1ed9cc6dcf7c0295ae4420063ca86d8a3a8acb395929cdf8dcaff84730da4"
+  },
+  "campaign-terrain.webp": {
+    "sha256": "9aeb91611a321dad9aa10310c7a418dc976af28c3aa8864dcb6637c402ff49aa",
+    "source": "ImageGen",
+    "original": "exec-f1bb05b5-810b-497d-8206-809341a4052d.png",
+    "originalSha256": "b6a88742465aa072db5432911666bca9de35f723adc093082560518d56e4a57f"
+  },
+  "century-battlefield.webp": {
+    "sha256": "7a4cf36471e34c6fc9825b6be02afc2b394ec56d1a3ff4260098ad9f27692680",
+    "source": "ImageGen",
+    "original": "exec-3263dc23-4e40-4a7c-965d-c7bd7ccb9d0d.png",
+    "originalSha256": "f1ae6257244279edd3faacd009a0a2aa74dbf3dd2f9af3151b8911b9226966a7"
+  },
+  "engines.webp": {
+    "sha256": "2a8cd5a122a1cb90b418b75b938da3b5ee7b0a18fe3ac41820c729bbe4bcd7b3",
+    "source": "ImageGen",
+    "original": "exec-13bdd2ce-c511-4d4e-a667-3a913860d240.png",
+    "originalSha256": "fd554d540006a9215c1ff65fdba1acbdf83a482fd85ba767c36a3bf45a3f1549"
+  },
+  "gatehouse.webp": {
+    "sha256": "86cda6461ca6fbb85b10da469ec03c22a4b660febbc38a638467e464a4ef0228",
+    "source": "ImageGen",
+    "original": "exec-edc97164-b167-4c00-8e0b-288bfe999bc1.png",
+    "originalSha256": "2fece04a3878d49b4f6e92dc2c74de740e8693c9700bbea9efa3ea8add79a756"
+  },
+  "hosts.webp": {
+    "sha256": "7236b4d212128bce047ef68f19caf92d736361839a657ba55bb97f099e10179e",
+    "source": "ImageGen",
+    "original": "exec-c3eeb778-9a11-436f-9933-4df56bbf6aac.png",
+    "originalSha256": "1a5e4f992643436bc79897abc5be2c8f5dc6cdd5991d24fe16e65da913e6c48a"
+  },
+  "mandate.webp": {
+    "sha256": "eed0d8d7a9498ad97180a76fd18780fb7198bc1472a300ec820d93adf5fb59b1",
+    "source": "ImageGen",
+    "original": "exec-152e1e69-37da-443a-8231-7b00df43fc02.png",
+    "originalSha256": "ae003138c8726f98756c62dfce32dd23573fd6c12eaaff9888bc275455b40320"
+  },
+  "portraits/caocao.webp": {
+    "sha256": "1340ca50ba499b5c7ea93e2d4c752f88243b5c1a59131a9280a1c29498013ced",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/guanyu.webp": {
+    "sha256": "1f9759ffb416ea54d996619729170df0172d260e297df958da84ca3e9b7b52ec",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/liubei.webp": {
+    "sha256": "b3092379a6ba83e9b68ca2f810a625d70a558cac5c4390acccde40a471547057",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/lvbu.webp": {
+    "sha256": "873704200c14676effbdbdc7caeb88863b72fafd7b1702db624126dd476d36a7",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/sunquan.webp": {
+    "sha256": "195a890572a2e52a8e20a0d6b9cd67a8aac3d745499295468ce41b5b01268139",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/zhangfei.webp": {
+    "sha256": "3faefcd84dad4c550aeb551537b3410454f0cd1e2fcc284cfe83d0bb1f6f5e6d",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/zhaoyun.webp": {
+    "sha256": "157d927afc76c43605de9b9e374bbbd1b920598e8b26181dd49e91394d2efc31",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/zhouyu.webp": {
+    "sha256": "70f8ff674846a48efe7d269ee91247b0feff87eb9731ae51a038c80f118031c3",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "portraits/zhugeliang.webp": {
+    "sha256": "2a3fad195aa2b1a0e964c21acee6269010dcd784435e1a9516785fd35a1730b8",
+    "source": "ImageGen",
+    "original": "exec-5171ffe7-cd15-4d52-bc78-b1e85f6226df.png",
+    "originalSha256": "41df5ba3437e492bf836e3c200f04d8c93003767b1261d9821338045d5d17f5f"
+  },
+  "ranks.webp": {
+    "sha256": "a754358fdeec0209f8dad80e15ea39f4d4e8dbb49d4638c159cb244f6179bbe2",
+    "source": "ImageGen",
+    "original": "exec-6d48678d-8aee-47f2-aef4-d4cb8fa90e09.png",
+    "originalSha256": "c71030ef82bcd1e886dac18a9bbbf19707fd9561e655796732bb628d42557755"
+  },
+  "relief.webp": {
+    "sha256": "6456169913a48f90cd9d5e31a3adf87aca89e0853b308904d3ed5f43183c7297",
+    "source": "Natural Earth Shaded Relief"
+  },
+  "river-front.webp": {
+    "sha256": "320c01f69144ce169ce8cf5e9c5237ec8ce8dbbdb0d460868d0cfd31fac7dab7",
+    "source": "ImageGen",
+    "original": "exec-45ad58c9-59bf-424e-ac48-896116ab53a4.png",
+    "originalSha256": "b93e2c006a3eb8ec7533159fcfe2bffe41cd8b74989fd52939f622821889c7e0"
+  },
+  "seal.svg": {
+    "sha256": "5cfe79859cea07c309b6712408619385d5d0999ddbc1925d8da97e5a3cc42932",
+    "source": "项目 SVG 字标 · f4732fa"
+  },
+  "strongholds.webp": {
+    "sha256": "84bf6d9edfe18e17b9094fb369745fd030ee44a4214c7ed689ec9fe891409361",
+    "source": "ImageGen",
+    "original": "exec-b65a47b3-4c62-4469-b99c-d999de9b560a.png",
+    "originalSha256": "91270b73fd634013e78ed0a1b85e6381afe9ea4a7ac6eeb7b2c267dd7362dd39"
+  },
+  "world.json": {
+    "sha256": "af2c57930cb26ab879ae7ee953b10104853ca7add73871c2af8382f64724c5d8",
+    "source": "项目剧本与地图图层，详见 credits.html"
+  },
+  "warships.webp": {
+    "sha256": "c018cd2fc6c1f86d8bf5db4eebb5311e738dd2936dc8d08875f146fe02918cdc",
+    "source": "ImageGen",
+    "original": "exec-3e66f41c-96a3-4405-b702-81bb6a063b57.png",
+    "originalSha256": "5cc7ac947e3ecbc83550e5f51df5eda75b438ece8374a1686c94aece8029f85f"
+  }
+}

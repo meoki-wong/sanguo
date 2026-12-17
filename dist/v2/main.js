@@ -1,6 +1,8 @@
 import {createPrivy} from "./privy.js";
 import { mountEntrance } from "./entrance.js";
 import { observations } from "./observations.js";
+import {installFolios} from "./folios.js";
+import {fieldStudy} from "./field-study.js";
 // 经略三国 2.0 — 入口与旬制主循环编排
 
 import { CITY_SPECIALTIES, TROOP_TYPES } from "./constants.js";
@@ -33,6 +35,7 @@ function staleCampaign(){
 let hadAutosave = false;
 let entrance;
 const stats = observations();
+const study = fieldStudy();
 const previous = AUTOSAVE_KEY + ":previous";
 function backup() {
   try {
@@ -85,6 +88,7 @@ function saveAutosave(state) {
     return true;
   } catch {
     stats.hit("storage");
+    study.mark("storage");
     warnSave("自动存档失败，请从菜单导出当前战局后再离开。");
   }
 }
@@ -134,6 +138,7 @@ async function boot() {
   } catch { /* Browser storage may be disabled. */ }
 
   function setState(next) {
+    study.update(state,next);
     if (!state.council?.policy && next.council?.policy) stats.hit("policy");
     if (state.turn < next.turn && next.turn % 3 === 0) stats.hit("season");
     if (state.battleReports?.[0]?.id !== next.battleReports?.[0]?.id && next.battleReports?.length) stats.hit("war");
@@ -245,6 +250,16 @@ async function boot() {
     setState,
     mapApi,
     openNational: (...args) => { stopFlow(); councilDesk.open(...args); },
+    locateObject(kind,key){
+      if(!privy?.active())return false;
+      $("national-dialog").close();
+      if(kind==="city")return privy.inspect(key);
+      const army=state.armies.find(a=>a.id===key);
+      if(!army)return false;
+      privy.object(kind,key);
+      mapApi.focusCity(army.targetCity,1.85);
+      return true;
+    },
     onNewGame(fresh) {
       stopFlow();
       if (!backup()) {
@@ -305,7 +320,9 @@ async function boot() {
     model: models.panel,
   };
   councilDesk=createCouncilDesk(world,commands);
+  installFolios();
   privy=createPrivy(world,{
+    study,
     state:()=>state,commit:commands.commit,busy:()=>turnInProgress,
     run:commands.important,pause:stopFlow,
     line:trip=>mapApi.traceSupply(trip),
@@ -539,8 +556,10 @@ async function boot() {
   councilDesk.render();
 
   entrance = mountEntrance(world, {
+    study,
     sound, previous, backup, saved:hadAutosave, stats, current:()=>state,
     start(game, what) {
+      study.enter(game||state,what);
       stats.hit(what);
       councilDesk.reset();
       if (game) setState(game);
@@ -550,6 +569,7 @@ async function boot() {
     }
   });
   $("back-to-title").onclick=()=>{
+    study.leave();
     stopFlow();
     $("menu-dialog").close();
     entrance.home();

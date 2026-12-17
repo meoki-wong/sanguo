@@ -205,6 +205,7 @@ export function mountEntrance(world,api) {
     ["人心与结局","诸侯会记住失约，重臣久失人心可能带城独立。留意待决急报。达成章节条件后，在国策的纪事页结卷或继续。换设备前先导出战局。"]
   ];
   function help(n) {
+    if(!n)api.study.mark("guide");
     const col=panel(pages[n][0]);
     col.append(el("small","",(n+1)+"  /  "+pages.length),el("p","",pages[n][1]));
     if (n) col.append(button("上一步","guide-prev",()=>help(n-1)));
@@ -218,6 +219,36 @@ export function mountEntrance(world,api) {
       button("本机体验记录　"+(api.stats.active()?"开":"关"),"entry-stats",()=>{api.stats.toggle();settings()}),
       el("small","",api.stats.summary()));
     if(api.stats.active())col.append(button("导出诊断摘要","entry-export-stats",api.stats.diagnostics));
+    const credits=el("a","entry-credits","画作、地图与许可");
+    credits.href="./credits.html";credits.target="_blank";credits.rel="noopener";
+    col.append(button("试玩记录与导出","entry-study",studyPanel),credits);
+  }
+  function studyPanel(){
+    const panelEl=panel("自愿试玩记录"),study=api.study;
+    const report=study.report();
+    const note=el("small","entry-status");
+    note.setAttribute("role","status");
+    const toggle=mode=>{
+      try{study.toggle(mode);studyPanel();}catch(e){note.textContent=e.message;}
+    };
+    if(!report){
+      panelEl.append(el("p","","仅在本机记录随机编号、体验组、输入方式、游戏时长、操作用时、跨日续玩和异常次数。序章存档会带独立的随机局号，用于区分同一局。无自动上传。"),
+        el("small","","随时可以清除记录。导出文件无局号、身份、具体日期、存档和模型信息。仅在愿意提供反馈时分享。"));
+      for(const [key,name] of [["new","首次接触"],["veteran","策略游戏玩家"],["device","设备测试"]]){
+        panelEl.append(button("同意并开始 · "+name,"trial-"+key,()=>toggle(key)));
+      }
+    }else{
+      panelEl.append(el("p","","记录已开启，留在此设备。累计 "+report.activeMinutes+" 分钟。"),
+        el("small","",report.graduated?"已完成序章 · 距结卷 "+report.observedDays+" 天":"等待完成序章"),
+        button("回主菜单","trial-home",home,"entry-main"),
+        button("导出本机试玩报告","trial-download",()=>{
+          const link=el("a");
+          link.href=URL.createObjectURL(new Blob([JSON.stringify(study.report(),null,2)],{type:"application/json"}));
+          link.download="jinglue-trial-"+report.code+".json";link.click();
+          setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+        }),button("关闭并清除记录","trial-clear",()=>toggle(null)));
+    }
+    panelEl.append(note);
   }
   root.oncancel=e=>{e.preventDefault();home()};
   root.addEventListener("click",e=>{if(e.target.closest("button"))sound.play("click")});
