@@ -1,3 +1,4 @@
+import {pressure} from "./balance-of-power.js";
 import {fieldView,compareFronts} from "./recon.js";
 import {sighting,theatreScore} from "./signals.js";
 import { threatsTo, targetValue } from "./general-staff.js";
@@ -95,7 +96,7 @@ export function reviewStrategies(world, state, events) {
         const target = view.cities[key];
         if (!target || !isHostileV2(state,fk,target.owner)) continue;
         const seen=sighting(state,fk,target);
-        const score = theatreBias(fk,target)+theatreScore(world,view,fk,target)+targetValue(world,view,base,target) + base.troops - seen.number - target.wall * .6 - trust(state,fk,target.owner) * 20
+        const score = pressure(world,view,fk,target)+theatreBias(fk,target)+theatreScore(world,view,fk,target)+targetValue(world,view,base,target) + base.troops - seen.number - target.wall * .6 - trust(state,fk,target.owner) * 20
           + (objective?.until>=state.turn&&objective.enemy===target.owner?3800:0)
           + (state.council.realm?.nations[target.owner]?.regent?520:0)
           + (strength[target.owner]===1?1300:0) + (state.council.realm?0:Math.min(900,(state.factions[target.owner]?.fatigue||0)*15))

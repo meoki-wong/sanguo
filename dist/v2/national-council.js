@@ -62,6 +62,7 @@ export function recommendedMandates(objective) {
     autoEconomy: objective === "restore", autoDrill: objective === "advance" };
 }
 
+import {respectLimits} from "./balance-of-power.js";
 export function issueCouncilPlan(state, objective, overrides = {}, authorization) {
   if (!state.council || state.outcome !== "ongoing" || !has(councilPresets, objective)) throw new Error("请选择可颁布的全国方略。");
   const { label, ...defaults } = councilPresets[objective];
@@ -69,6 +70,7 @@ export function issueCouncilPlan(state, objective, overrides = {}, authorization
   if (!validPlan(policy)) throw new Error("请核对月度钱粮额度、民政份额和储备线。");
   const next = structuredClone(state);
   next.council.policy = policy;
+  respectLimits(next);
   if(next.council.dynasty)next.council.dynasty.managed=false;
   if (typeof authorization?.autoRecruit === "boolean") next.council.officialLevy = authorization.autoRecruit;
   // A budget change alone never grants the cabinet new powers.
@@ -494,7 +496,19 @@ export function pickCouncilHeir(state, key) {
   if (!state.council || person?.faction !== state.player || person.capturedBy || person.retired || state.council.rule.ruler === key) {
     throw new Error("请指定本方可接任的官员。");
   }
-  return { ...state, council: { ...state.council, rule: { ...state.council.rule, heir: key } } };
+  const next=structuredClone(state),d=next.council,old=next.officers[d.rule.heir];
+  if(d.realm){
+    if(state.outcome!=="ongoing"||person.loyalty<60||person.armyId||person.transferringTo||state.cities[person.city]?.owner!==state.player)
+      throw Error("须在境内，未出征，且忠诚至少 60。");
+    if(old&&old.key!==key&&old.faction===state.player&&!old.retired){
+      old.loyalty=Math.max(0,old.loyalty-12);
+      old.grievance="功高未获推举";
+      d.dynasty.legitimacy=Math.max(0,d.dynasty.legitimacy-6);
+      delete d.realm.nations[state.player].patronage;
+    }
+  }
+  d.rule.heir=key;
+  return next;
 }
 
 export function handOverCouncil(world, state) {

@@ -1,10 +1,11 @@
 import {cityByKey,cityNameV2,clamp,hashStr} from "./constants.js";
+import {enact,reviewMandate,validMandate} from "./mandates.js";
 import {authorize,reviewProjects,validProjects} from "./affairs.js";
 import {councilSupport,settleHostages,ransomOrder,transferCrown} from "./crown.js";
 import {installRegime} from "./dynasty.js";
 import {stripOffices} from "./house.js";
 import {sampleFrontiers} from "./recon.js";
-import {message,diplomacyTick,intervene} from "./league.js";
+import {message,diplomacyTick,intervene,answerBid} from "./league.js";
 import {enableCouncil,councilBalance,fundCouncilWork,secede} from "./national-council.js";
 
 export const edicts={trade:"商臣可议价互市",divert:"商道受阻自动改道",talent:"参与各国礼聘",guard:"优先护佑新郡"};
@@ -57,8 +58,12 @@ export function resolveOrder(world,state,order){
   if(order.kind==="edict"&&Object.hasOwn(edicts,order.key)){
     r.orders[order.key]=!r.orders[order.key];
     message(n,null,"edict",edicts[order.key]+(r.orders[order.key]?" · 已授权":" · 已收回"));
+  }else if(order.kind==="mandate"){
+    enact(n,order.key);
   }else if(["project","reinforce","withdraw"].includes(order.kind)){
     authorize(world,n,order);
+  }else if(order.kind==="accept-bid"||order.kind==="decline-bid"){
+    answerBid(n,order.key,order.kind==="accept-bid");
   }else if(order.kind==="repudiate"||order.kind==="separate"){
     intervene(n,order);
   }else if(order.kind==="graduate"&&r.prologue&&!r.prologue.done&&n.turn>=9){
@@ -91,12 +96,15 @@ export function resolveOrder(world,state,order){
     message(n,null,"guardian",o.name+"代阅奏议，政务与威望提高。");
   }else if(order.kind==="relief"){
     const c=n.cities[order.key],f=n.factions[p];
-    if(!c||c.owner!==p||n.sieges[c.key]||f.grain<30||c.reliefUntil>=n.turn)throw Error("开仓需 30 石，围城或本季已赈不可再拨。");
+    if(!c||c.owner!==p||n.sieges[c.key]||f.grain<30||c.reliefUntil>=n.turn||n.turn-(c.lastAid??-3)<3)throw Error("开仓需 30 石，围城或本季已赈不可再拨。");
+    const cut=Math.min(22,c.unrest||0),gain=Math.min(5,100-c.publicOrder);
+    if(!cut&&!gain)throw Error("此地治安已满，暂无民怨。");
+    c.lastAid=n.turn;
     f.grain-=30;c.reliefUntil=n.turn+8;c.unrest=Math.max(0,(c.unrest||0)-22);
     c.publicOrder=Math.min(100,c.publicOrder+5);
     const g=n.governors[c.region];
     if(g)g.influence=clamp((g.influence||0)+6,0,100);
-    message(n,null,"relief",cityNameV2(world,c.key)+"开仓，民怨下降。"+(g?"州牧权势增加 6。":""));
+    message(n,null,"relief",cityNameV2(world,c.key)+"开仓，民怨 −"+cut+"，治安 +"+gain+"。"+(g?"州牧权势增加 6。":""));
   }else if(order.kind==="recall"){
     const g=n.governors[order.key];
     if(!g||g.auditUntil>=n.turn||n.factions[p].treasury<24)throw Error("分权需 24 钱，每季一次。");
@@ -212,8 +220,12 @@ function rebuild(world,s,before,events){
     const prev=before.cities[c.key].owner;
     if(prev!==c.owner){
       r.aftermath[c.key]={since:s.turn,owner:c.owner,paid:0};
-      for(const t of r.leagues)if(t.enemy===prev)for(const role of t.roles)
-        if(role.side===c.owner)role.done=true;
+      for(const t of r.leagues)if(t.enemy===prev)for(const role of t.roles){
+        if(!role.done&&role.task==="lead"&&role.side===c.owner&&before.armies.some(a=>a.faction===c.owner&&a.targetCity===c.key&&!role.existing?.includes(a.id))){
+          role.done=true;role.deliveredAt=s.turn;
+          role.proof={kind:"capture",city:c.key,turn:s.turn,men:c.troops};
+        }
+      }
     }
     const g=r.aftermath[c.key];
     if(!g||s.turn%3||s.turn===g.since)continue;
@@ -233,6 +245,7 @@ export function finishRealm(world,s,before,events,ai){
   rebuild(world,s,before,events);
   settleHostages(s,events);
   diplomacyTick(world,s,events,ai);
+  reviewMandate(s,text=>message(s,events,"mandate",text));
   if(r.project)reviewProjects(world,s,events);
   if(s.turn%3===0){
     for(const k of alive(s))holdCourt(world,s,k,events);
@@ -255,8 +268,11 @@ export function validRealm(s){
       v.reports&&Object.entries(v.reports).every(([id,z])=>city(id)&&z&&faction(z.owner)&&num(z.amount)&&num(z.at)&&z.at<=s.turn)&&array(v.house,12)&&array(v.court,4))&&
     array(r.cargo,12)&&new Set(r.cargo.map(t=>t?.id)).size===r.cargo.length&&r.cargo.every(t=>t&&city(t.from)&&city(t.to)&&
       faction(t.seller)&&faction(t.buyer)&&t.seller!==t.buyer&&num(t.size)&&num(t.price)&&t.size<=45&&t.price<=16&&num(t.due)&&t.due>s.turn&&t.due<=s.turn+3)&&
+    (r.writs===undefined||array(r.writs,32)&&r.writs.every(v=>v&&num(v.turn)&&v.turn<=s.turn&&num(v.id)&&typeof v.verb==="string"&&v.verb.length<=120&&Number.isFinite(v.coins)&&Number.isFinite(v.grain)))&&
     array(r.leagues,44)&&r.leagues.every(t=>t&&array(t.roles,2)&&t.roles.length===2&&array(t.sides,2)&&t.sides.length===2&&
-      t.sides.every(faction)&&faction(t.enemy)&&num(t.until)&&t.roles.every(o=>o&&t.sides.includes(o.side)&&city(o.base)))&&
+      t.sides.every(faction)&&faction(t.enemy)&&num(t.until)&&(t.indemnity===undefined||t.indemnity===12)&&(!t.bid||num(t.bid.until)&&t.bid.until<=t.until&&num(t.bid.cost)&&t.bid.cost>=18&&t.bid.cost<=52)&&
+      t.roles.every(o=>o&&t.sides.includes(o.side)&&city(o.base)&&["lead","cover","grain"].includes(o.task)&&
+        (o.existing==null||Array.isArray(o.existing))&&(o.pledged==null||num(o.pledged)&&o.pledged<=2000)))&&
     (r.prologue==null||num(r.prologue.cash)&&num(r.prologue.food)&&num(r.prologue.seats)&&(r.prologue.done==null||typeof r.prologue.done==="boolean"))&&
-    validProjects(s)&&array(r.news,20)&&array(r.bids,10)&&array(r.balances,12)&&array(r.history,36)&&r.aftermath&&typeof r.aftermath==="object");
+    validMandate(s)&&validProjects(s)&&array(r.news,20)&&array(r.bids,10)&&array(r.balances,12)&&array(r.history,36)&&r.aftermath&&typeof r.aftermath==="object");
 }

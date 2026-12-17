@@ -1,3 +1,4 @@
+import {respectLimits} from "./balance-of-power.js";
 import {sighting} from "./signals.js";
 import {govern} from "./regency.js";
 import {commitments,issueCouncilPlan,recommendedMandates,report} from "./national-council.js";
@@ -77,6 +78,7 @@ export function installRegime(world,s,mode,aim="balance",profile){
   }
   n.council.dynasty.mode=mode;
   n.council.dynasty.managed=mode!=="personal";
+  respectLimits(n);
   return n;
 }
 export function assignCharter(s,region,charter){
@@ -89,7 +91,10 @@ export function openMonth(s){
   const d=s.council?.dynasty;
   if(!d?.managed||s.turn%3!==1||s.council.mode==="direct")return;
   const plan=financialPlan(s,d.profile);
-  Object.assign(s.council.policy,plan.limits);
+  const policy=s.council.policy;
+  d.adjustment={turn:s.turn,was:policy.coins,grain:policy.grain};
+  Object.assign(policy,plan.limits);
+  respectLimits(s);
   d.hiring=plan.hiring;
 }
 function resolveThreat(world,s,c){

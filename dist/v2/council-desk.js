@@ -90,7 +90,7 @@ export function createCouncilDesk(world, api) {
     }
     focusCity = city;
     imperial.reset(city);
-    throne.reset(city);
+    throne.reset(city,pane==="dynasty"?initial:undefined);
     cabinet.reset(city,initial);
     select(pane);
   }
@@ -391,12 +391,18 @@ export function createCouncilDesk(world, api) {
       else open(state.council.policy?"brief":"policy");
     };
     if (!dialog.open) return;
+    const titles={brief:"国势",memorial:"奏议",policy:"方略",pending:"待决",campaign:"战役",fronts:"战区", people:"民生",house:"群臣",rivals:"诸侯",embassies:"盟约",journal:"纪事",model:"模型"};
     tabs.replaceChildren(...Object.entries({ brief:"国势",memorial:"奏议",policy:"方略",pending:"待决",campaign:"战役",fronts:"战区", people:"民生",house:"群臣",rivals:"诸侯",embassies:"盟约",journal:"纪事",model:"模型" })
       .map(([key, label]) => {
         const control = button(label, "tab-" + key, () => select(key), "quiet");
         control.setAttribute("aria-current", tab === key ? "page" : "false");
         return control;
       }));
+    if(state.council.realm&&titles[tab]){
+      const menu=node("select");menu.setAttribute("aria-label","切换军政事务");
+      for(const [id,label] of Object.entries(titles))menu.append(new Option(label,id));
+      menu.value=tab;menu.onchange=()=>select(menu.value);tabs.replaceChildren(menu);
+    }
     content.replaceChildren();
     if(tab==="realm")cabinet.decisions(state);
     else if(tab==="dynasty")throne.dynasty(state);
@@ -414,7 +420,7 @@ export function createCouncilDesk(world, api) {
         group(...item.choices.map((txt,i)=>button(txt,"annal-"+i,()=>mutate(s=>settleDilemma(world,s,i),"诏令已颁，见纪事。"))))));
     }
     dialog.dataset.page=tab;
-    dialog.querySelector("#national-title").textContent=tab==="realm"?"山河与人心　·　御前":tab==="dynasty"?"中书台　·　天下大政":"全国统筹";
+    dialog.querySelector("#national-title").textContent=tab==="realm"?"御前议事":tab==="dynasty"?"中书台":state.council.realm?titles[tab]:"全国统筹";
   }
 
   dialog.querySelector("[data-national-close]").onclick = () => dialog.close();

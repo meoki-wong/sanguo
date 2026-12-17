@@ -2,6 +2,7 @@ import {activeTreaty,cityByKey,cityNameV2,isHostileV2,clamp} from "./constants.j
 import {remember,trust} from "./strategy.js";
 import {councilBalance,fundCouncilWork,report} from "./national-council.js";
 
+import {preparePledge,militaryProof} from "./balance-of-power.js";
 const military=new Set(["attack","besiege","engaged"]);
 const name=(s,k)=>s.factions[k].name;
 const alive=(s,k)=>Object.values(s.cities).some(c=>c.owner===k);
@@ -131,6 +132,7 @@ function establish(s,events,roles,enemy){
   const r=s.council.realm,sides=roles.map(x=>x.side);
   const deal={type:"league",id:"l"+(r.serial++),sides,roles,enemy,start:s.turn,until:s.turn+18};
   const [a,b]=sides;
+  for(const role of roles)preparePledge(s,role,enemy);
   r.leagues.push(deal);
   s.treaties.push({sides:[...sides],kind:"alliance",expires:deal.until});
   for(const side of sides)(s.council.coalitions??={})[side]={enemy,until:deal.until};
@@ -178,13 +180,12 @@ function fulfill(world,s,events){
       const k=role.side;
       if(role.done)continue;
       if(role.task==="grain")role.done=r.history.some(t=>t.id===deal.trip&&t.result==="履约");
-      if(role.task==="lead")role.done=s.armies.some(a=>a.faction===k&&military.has(a.stance)&&s.cities[a.targetCity]?.owner===enemy&&a.troops>=400);
-      if(role.task==="cover"){
-        const c=s.cities[role.base];
-        role.streak=c.owner===k&&c.troops>=1400&&!s.sieges[c.key]&&cityByKey(world,c.key).links.some(j=>s.cities[j].owner===enemy)?(role.streak||0)+1:0;
-        role.done=role.streak>=3||s.armies.some(a=>a.faction===k&&military.has(a.stance)&&s.cities[a.targetCity]?.owner===enemy);
-      }
+      else role.done=militaryProof(world,s,deal,role);
       if(role.done)role.deliveredAt=s.turn;
+      if(!role.done&&role.task==="lead"&&sides.includes(s.player)){
+        const plan=s.council.plans?.[k];
+        role.dispatch=({relieve:"本土告急，先行回援",recover:"损兵缺粮，休整中",muster:"正在集结",march:"等待出兵条件",balance:"正在权衡多线",trade:"未找到进路"})[plan?.kind]||"尚待军府回报";
+      }
     }
     const dissolved=!alive(s,enemy)||sides.some(k=>!alive(s,k));
     if(!dissolved&&s.turn<until&&activeTreaty(s,...sides))return true;
@@ -195,8 +196,18 @@ function fulfill(world,s,events){
       remember(s,partner,role.side,dissolved?0:role.done?12:-16,result);
       if(s.council.coalitions?.[role.side]?.until===until)delete s.council.coalitions[role.side];
     }
+    const seller=roles.find(o=>o.task==="grain"&&o.done&&o.side===s.player);
+    const debtor=roles.find(o=>o.task==="lead"&&!o.done);
+    let detail="";
+    if(seller&&debtor&&deal.indemnity&&!dissolved&&!broken){
+      const paid=Math.min(deal.indemnity,Math.floor(free(s,debtor.side).coins));
+      s.factions[debtor.side].treasury-=paid;
+      s.factions[seller.side].treasury+=paid;
+      deal.paid=paid;
+      detail="未能出兵，"+name(s,debtor.side)+"赔付 "+paid+" 钱。";
+    }
     archive(s,{...deal,result});
-    message(s,events,"league-end",sides.map(k=>name(s,k)).join("、")+"共御"+name(s,enemy)+" · "+result+"。");
+    message(s,events,"league-end",sides.map(k=>name(s,k)).join("、")+"共御"+name(s,enemy)+" · "+result+"。"+detail);
     return false;
   });
 }
@@ -221,6 +232,7 @@ export function ratify(world,s,id,smaller=false){
   if(!ship(n,x,amount,smaller?6:12,null,"support"))throw Error("请核对国库留存、月粮余量与商路。");
   const deal=establish(n,null,[{side:n.player,task:"grain",base:x.from},{side:x.buyer,task:smaller?"cover":"lead",base:x.base}],x.enemy);
   deal.trip=n.council.realm.cargo.at(-1).id;
+  if(!smaller)deal.indemnity=12;
   return n;
 }
 
@@ -277,12 +289,62 @@ export function intervene(s,order){
   message(s,null,"league-end",name(s,leaving)+"退出共御之约，"+name(s,other)+"对其信任 −55。"+(back?"国粮收回 "+back+" 石。":"停战十二旬，国库支出 "+cost+" 钱。"));
 }
 
+// A public delivery exposes the alliance. An interested court can buy out
+// the sponsor, but cannot undo a shipment or reimburse itself with new grain.
+function counterTerms(s,l){
+  const r=s.council.realm,p=s.player;
+  if(!l?.sides.includes(p)||!l.roles.some(v=>v.side===p&&v.task==="grain"&&v.done)||
+    !l.roles.some(v=>v.task==="lead"&&!v.done)||!activeTreaty(s,...l.sides)||
+    !r.history.some(t=>t.id===l.trip&&t.result==="履约")||l.until<=s.turn)return;
+  const k=l.enemy,ally=l.sides.find(v=>v!==p),f=s.factions[k];
+  if(engaged(s,k,p)||activeTreaty(s,k,p)||!alive(s,k)||!alive(s,ally)||!alive(s,p))return;
+  const cost=clamp(25+Math.floor((f.fatigue||0)/3)-Math.floor(trust(s,k,p)/5),18,52);
+  if(free(s,k).coins<cost||f.grain<85)return;
+  return {cost,k,ally};
+}
+export function activeBid(s,l){
+  if(!l?.bid||l.bid.refused||l.bid.until<=s.turn)return;
+  const x=counterTerms(s,l);
+  if(x&&free(s,x.k).coins>=l.bid.cost)return {...x,cost:l.bid.cost,until:l.bid.until};
+}
+function contest(world,s,events){
+  for(const l of s.council.realm.leagues){
+    if(l.bid)continue;
+    const x=counterTerms(s,l);
+    if(!x||!roads(world,s,x.k).some(v=>v.buyer===x.ally))continue;
+    l.bid={cost:x.cost,until:Math.min(l.until,s.turn+3)};
+    message(s,events,"counter",name(s,x.k)+"愿付 "+x.cost+" 钱换取退盟并停战十二旬，限第 "+l.bid.until+" 旬前答复。");
+  }
+}
+export function answerBid(s,id,accept){
+  const r=s.council.realm,p=s.player,l=r.leagues.find(t=>t.id===id);
+  const x=activeBid(s,l);
+  if(!x)throw Error("使团已离开，或前线形势已变。");
+  const {k,ally,cost}=x;
+  if(!accept){
+    l.bid.refused=true;
+    remember(s,ally,p,4,"拒绝另议停战");
+    message(s,null,"counter","拒绝"+name(s,k)+"的条件，继续与"+name(s,ally)+"共御。");
+    return;
+  }
+  if(!charge(s,k,0,cost))throw Error("对方无力付款。");
+  s.factions[p].treasury+=cost;
+  s.treaties=s.treaties.filter(t=>!(t.kind==="alliance"&&t.expires===l.until&&l.sides.every(a=>t.sides.includes(a))));
+  s.treaties.push({sides:[p,k],kind:"truce",expires:s.turn+12});
+  r.leagues=r.leagues.filter(t=>t!==l);
+  for(const side of l.sides)if(s.council.coalitions?.[side]?.until===l.until)delete s.council.coalitions[side];
+  remember(s,ally,p,-55,"受金退盟");remember(s,ally,k,-18,"出金破盟");remember(s,k,p,6,"议和");
+  archive(s,{...l,result:"受金退盟",leaving:p});
+  message(s,null,"league-end","收 "+name(s,k)+" "+cost+" 钱，停战十二旬。"+name(s,ally)+"对我信任 −55，已交粮不退。");
+}
+
 export function diplomacyTick(world,s,events,ai){
   const r=s.council.realm;
   settleCargo(world,s,events);
   fulfill(world,s,events);
   if(!ai||s.turn%3)return;
   const sides=[...new Set(Object.values(s.cities).map(c=>c.owner))].sort();
+  contest(world,s,events);
   if(s.turn%9===3)negotiate(world,s,events,sides);
   markets(world,s,events,sides);
 }

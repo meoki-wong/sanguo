@@ -40,11 +40,12 @@ for(const [year,side] of [[190,"jiu"],[194,"yuan"],[199,"biao"],[208,"liu"],[234
 }
 test("36 appropriations with a named official, a real review window and exactly one verdict",()=>{
   const seen=new Set();
+  // Recommendations now depend on the situation. All 36 remain available for direct petitions.
   for(let i=1;i<=12;i++){
     let s=newGame();
     s.turn=9*i;
     s.council.rule.heir=Object.values(s.officers).find(o=>o.faction==="biao"&&o.key!==s.council.rule.ruler).key;
-    for(const {id} of agenda(world,s).choices){
+    for(const {id} of agenda(world,s,true).choices){
       seen.add(id);
       const a=send(s,id);
       const [, ,cash,grain]=affairs[id];

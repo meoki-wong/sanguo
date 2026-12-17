@@ -57,22 +57,22 @@ export function mountEntrance(world,api) {
     if (!root.open) root.showModal();
     const col = el("div","entry-home");
     const word = el("div","wordmark");
-    word.append(el("h1","","经略三国"),el("i","","天下"));
+    word.append(el("h1","","经略三国"),el("i","","略"));
     const nav = el("nav");
     if (live) {
       const play = button("继续征程","entry-continue",()=>enter(null,"resume"),"entry-main");
       play.append(el("small","",describe(api.current())));
       nav.append(play);
     }
-    nav.append(button("开启新局","entry-new",choose,live ? "" : "entry-main"),
-      button("荆襄一季","entry-sampler",sampler),
+    nav.append(button("接掌荆州","entry-sampler",sampler,live ? "" : "entry-main"),
+      button("自选天下","entry-new",choose),
       button("江夏序章","entry-quick",()=>{
         if (live) { year=208; side="liu"; choose(); }
         else enter(createGameV2(world,208,"liu",{council:true}),"begin");
       }),button("载入战局","entry-restore",restore));
     const opts = el("div","entry-options");
     opts.append(button("游戏指南","entry-help",()=>help(0)),button("声音与设置","entry-settings",settings));
-    col.append(word,el("p","entry-tag","山 河 与 人 心"),nav,opts);
+    col.append(word,el("p","entry-tag","天 下 权 衡"),nav,opts);
     root.replaceChildren(col);
   }
 

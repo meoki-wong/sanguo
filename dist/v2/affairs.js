@@ -57,19 +57,34 @@ const fit=(s,o)=>o&&o.faction===s.player&&!o.capturedBy&&!o.retired&&!o.transfer
 const manager=(s,c)=>[s.governors[c.region]?.officer,c.governor,...Object.values(s.officers).filter(o=>o.faction===s.player).sort((a,b)=>b.governance-a.governance).map(o=>o.key)].find(k=>fit(s,s.officers[k]));
 const term=(s,r)=>Math.floor((s.turn-r.start)/9);
 const sign=(k,n)=>pay[k]+(["rest","balance","repair"].includes(k)?" −":" +")+n;
-export function agenda(world,s){
+export function agenda(world,s,archive=false){
   const r=s.council.realm,t=term(s,r);
   const places=Object.values(s.cities).filter(c=>seat(s,c)).sort((a,b)=>(b.unrest||0)-(a.unrest||0)||a.publicOrder-b.publicOrder||a.key.localeCompare(b.key));
   if(!places.length)return null;
   const border=places.flatMap(c=>cityByKey(world,c.key).links.filter(k=>!seat(s,s.cities[k])).map(k=>[c,k]));
   const first=t===0&&focus[s.year+"/"+s.player];
-  const offset=Math.abs(hashStr(s.year+"-"+s.player))%affairs.length;
-  const ids=first?first[2]:[0,1,2].map(i=>(offset+t*3+i)%affairs.length);
+  const f=s.factions[s.player],crisis=places[0];
+  const recent=new Set((r.decisions||[]).slice(0,4).map(x=>x.id));
+  const pressure={
+    order:Math.max(0,80-crisis.publicOrder)+(crisis.unrest||0),
+    reserve:Math.max(0,75-crisis.foodReserve),labor:Math.floor((crisis.lostLabor||0)/20),
+    repair:crisis.devastation||0,market:f.treasury<70?28:0,harvest:f.grain<110?32:0,
+    rest:f.fatigue||0,right:s.council.rule.heir?17:0,drill:border.length?12:0,
+    balance:Math.max(0,...Object.values(s.governors).map(g=>(g.influence||0)-40)),
+    ties:r.leagues.some(a=>a.sides.includes(s.player))?18:0
+  };
+  const ranked=affairs.map((a,i)=>{
+    const limit=(a[2]>f.treasury||a[3]>f.grain||a[6]==="heir"&&!s.council.rule.heir
+      ||a[6]==="envoy"&&!border.length||a[6]==="office"&&!places.some(c=>s.governors[c.region]))?100:0;
+    return {i,k:a[4],value:(pressure[a[4]]||0)-limit-(recent.has(i)?65:0)
+      +Math.abs(hashStr([s.year,s.player,t,r.seed,i].join("/")))%17};
+  }).sort((a,b)=>b.value-a.value);
+  const ids=first?first[2]:ranked.filter((v,i)=>ranked.findIndex(z=>z.k===v.k)===i).slice(0,3).map(v=>v.i);
   const home=places.find(c=>c.key===first?.[3])||places[0];
   const target=cityNameV2(world,home.key);
   const title=first?.[0]||s.factions[s.player].name+" · "+target+"治议";
   const heading=first?.[1]||target+"治安 "+home.publicOrder+"，"+(border.length?"与"+s.factions[s.cities[border[0][1]].owner].name+"等相接。":"境内已无敌邻。");
-  return {title,heading,end:r.start+t*9+9,choices:ids.map(id=>{
+  return {title,heading,end:r.start+t*9+9,choices:(archive?affairs.map((_,id)=>id):ids).map(id=>{
     const [name,text,cash,grain,kind,n,risk]=affairs[id];
     const edge=border.find(([x])=>x===home)||border[0];
     const c=(risk==="border"||risk==="envoy")&&edge?edge[0]:risk==="office"?places.find(x=>s.governors[x.region])||home:home;
@@ -91,7 +106,7 @@ export function authorize(world,s,order){
   const r=s.council.realm,active=r.project,f=s.factions[s.player];
   const q=term(s,r);
   if(order.kind==="project"){
-    const x=agenda(world,s)?.choices.find(x=>x.id===order.key);
+    const x=agenda(world,s,true)?.choices.find(x=>x.id===order.key);
     if(!x||active||r.authorized===q||x.missing)throw Error(x?.missing||"本季诏令已定。");
     f.grain-=x.grain;f.treasury-=x.cash;
     r.authorized=q;

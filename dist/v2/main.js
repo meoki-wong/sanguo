@@ -1,3 +1,4 @@
+import {createPrivy} from "./privy.js";
 import { mountEntrance } from "./entrance.js";
 import { observations } from "./observations.js";
 // 经略三国 2.0 — 入口与旬制主循环编排
@@ -21,6 +22,14 @@ const AUTOSAVE_KEY = "jinglue-sanguo:v2:autosave";
 
 const recoveryKey = AUTOSAVE_KEY + ":unreadable";
 let autoBlocked = false;
+let observedSave;
+function staleCampaign(){
+  if(autoBlocked)return true;
+  if(localStorage.getItem(AUTOSAVE_KEY)===observedSave)return false;
+  autoBlocked=true;
+  warnSave("其他页面已更新存档。此局暂停自动保存，请先导出，再刷新查看另一局。");
+  return true;
+}
 let hadAutosave = false;
 let entrance;
 const stats = observations();
@@ -28,6 +37,7 @@ const previous = AUTOSAVE_KEY + ":previous";
 function backup() {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if(staleCampaign())return false;
     if (raw) localStorage.setItem(previous,raw);
     return true;
   } catch { return false; }
@@ -42,6 +52,7 @@ function warnSave(text) {
 function loadAutosave(world) {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
+    observedSave=raw;
     if (raw) {
       try {
         const restored = enableCouncil(deserializeStateV2(world, raw));
@@ -66,7 +77,12 @@ function loadAutosave(world) {
 function saveAutosave(state) {
   if (autoBlocked) return;
   try {
-    localStorage.setItem(AUTOSAVE_KEY, serializeStateV2(state));
+    const raw=serializeStateV2(state);
+    if(staleCampaign())return false;
+    localStorage.setItem(AUTOSAVE_KEY, raw);
+    observedSave=raw;
+    if(staleCampaign())return false;
+    return true;
   } catch {
     stats.hit("storage");
     warnSave("自动存档失败，请从菜单导出当前战局后再离开。");
@@ -92,10 +108,15 @@ async function boot() {
   let flowTimer = null;
   let turnInProgress = false;
   let lastManualTurn = -1000;
-  let councilDesk;
+  let councilDesk,privy;
   const models = createCouncilModels();
   const $ = (id) => document.getElementById(id);
 
+  window.addEventListener("storage",event=>{
+    if(event.key===AUTOSAVE_KEY||event.key===null){
+      try{if(staleCampaign())stopFlow();}catch{warnSave("无法读回战局，请导出文件后再离开。");}
+    }
+  });
   $("save-warning").onclick = () => { stopFlow(); ui.openMenuDialog("saves"); };
   try {
     const raw = localStorage.getItem(recoveryKey);
@@ -117,14 +138,15 @@ async function boot() {
     if (state.turn < next.turn && next.turn % 3 === 0) stats.hit("season");
     if (state.battleReports?.[0]?.id !== next.battleReports?.[0]?.id && next.battleReports?.length) stats.hit("war");
     if (state.outcome === "ongoing" && next.outcome !== "ongoing") stats.hit("end");
-    if(next.council?.realm&&next.turn===state.turn+1&&next.turn%9===0){
+    const rotate=next.council?.realm&&next.turn===state.turn+1&&next.turn%9===0;
+    state = next;
+    entrance?.markLive();
+    if(saveAutosave(state)&&rotate){
       try{localStorage.setItem("jinglue-sanguo:realm:season:"+(next.turn/9%2),serializeStateV2(next));}
       catch{warnSave("季度备份空间不足，请导出文件。");}
     }
-    state = next;
-    entrance?.markLive();
-    saveAutosave(state);
     councilDesk?.render();
+    privy?.render();
     sound?.setBgmMood?.(computeThreats(world, state).some((t) => t.kind === "siege" || t.kind === "marching") ? "war" : "peace");
   }
 
@@ -132,16 +154,22 @@ async function boot() {
   let ui = null;
 
   const mapApi = createMapV2(world, $("v2-stage"), {
+    onGroup(list){privy?.object("group",list);},
+    onClear(){privy?.dismiss();},
+    onCargo(trip){privy?.road(trip);},
     onSelectCity(key) {
       sound?.play?.("click");
+      if(privy?.inspect(key))return;
       ui?.selectCity(key, { expandMobile: true, focusMap: false });
     },
     onSelectArmy(armyId) {
       sound?.play?.("click");
+      if(privy?.active())return privy.object("column",armyId);
       ui?.selectArmy(armyId, false);
     },
     onSelectEdge(edgeKey, aKey, bKey) {
       sound?.play?.("click");
+      if(privy?.active())return privy.object("edge",edgeKey);
       ui?.selectEdge(edgeKey, aKey, bKey);
     },
     onPreviewDispatch(fromKey, toKey) {
@@ -162,6 +190,7 @@ async function boot() {
       };
     },
     onDragDispatch(fromKey, toKey) {
+      if(privy?.active())privy.mark();
       ui?.handleDragDispatch(fromKey, toKey);
     },
     onQuickTarget(targetCityKey) {
@@ -229,7 +258,7 @@ async function boot() {
       ui.showCommand(true);
     },
   });
-  councilDesk = createCouncilDesk(world, {
+  const commands = {
     getState: () => state,
     commit(next) { if(next.council?.realm?.prologue?.done&&!state.council?.realm?.prologue?.done)stats.hit("graduate"); setState(next); ui.renderAll(); sound?.play?.("seal-order"); },
     advance: () => manualTurn(),
@@ -243,12 +272,14 @@ async function boot() {
           const prior=state.turn;
           const events=await stepOneDekad();
           if(state.council.realm?.prologue&&!state.council.realm.prologue.done&&state.turn>=9)break;
+          if(state.council.realm?.news.some(m=>m.at===state.turn&&m.kind==="counter"))break;
+          if(state.council.realm?.history.some(t=>t.closed===state.turn&&(t.seller===state.player||t.sides?.includes(state.player))))break;
           if(prior===state.turn||state.pendingTacticalBattle||state.pendingEvent||
             state.council.receipts.some(m=>m.urgent&&!m.seen&&m.turn===state.turn)||
             events.some(e=>e.faction===state.player&&["council-invasion","capture","council-city-lost","succession","dynasty","regency"].includes(e.kind)))break;
           await new Promise(done=>setTimeout(done,100));
         }
-        if(advancing&&state.outcome==="ongoing"&&!document.querySelector("dialog[open]")&&!state.pendingTacticalBattle&&!state.pendingEvent)councilDesk.open("realm");
+        if(!privy?.active()&&advancing&&state.outcome==="ongoing"&&!document.querySelector("dialog[open]")&&!state.pendingTacticalBattle&&!state.pendingEvent)councilDesk.open("realm");
       }finally{advancing=false;}
     },
     async month() {
@@ -265,14 +296,33 @@ async function boot() {
       if (state.outcome==="ongoing" && !document.querySelector("dialog[open]")) councilDesk.open(state.council?.dynasty?"dynasty":"people");
     },
     pause: stopFlow,
-    locate: (key) => { if (key) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
+    locate: (key) => { if (key&&!privy?.inspect(key)) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
     foreign: () => ui.openCourtDialog("diplomacy"),
     offices: () => ui.openCourtDialog("offices"),
     fronts: () => ui.openCourtDialog("delegation"),
     cabinet: () => ui.openCabinetDialog(),
     journal: () => ui.openCourtDialog("chronicle"),
     model: models.panel,
+  };
+  councilDesk=createCouncilDesk(world,commands);
+  privy=createPrivy(world,{
+    state:()=>state,commit:commands.commit,busy:()=>turnInProgress,
+    run:commands.important,pause:stopFlow,
+    line:trip=>mapApi.traceSupply(trip),
+    pair:(a,b)=>mapApi.focusRoute(a,b),
+    focus:key=>mapApi.focusCity(key,window.innerWidth<=900?5:3),fit:()=>mapApi.fitAll(),
+    reset:()=>ui.showCommand(),select:key=>ui.selectCity(key,{expandMobile:true}),
+    column:id=>ui.selectArmy(id,false),
+    edge:key=>ui.selectEdge(key,...key.split(":")),
+    more(tab,section){
+      if(tab==="offices")return commands.offices();
+      if(tab==="corps")return commands.fronts();
+      if(tab==="foreign")return commands.foreign();
+      if(tab==="archive")return commands.journal();
+      councilDesk.open(tab,null,section);
+    }
   });
+  privy.render();
 
   function syncFlowUi() {
     const flowBtn = $("toggle-flow");
@@ -496,7 +546,7 @@ async function boot() {
       if (game) setState(game);
       ui.showCommand(true);
       mapApi.fitAll();
-      if(game?.council?.realm?.prologue&&!game.council.realm.prologue.done)councilDesk.open("realm");
+      privy.start();
     }
   });
   $("back-to-title").onclick=()=>{

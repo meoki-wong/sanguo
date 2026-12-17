@@ -1620,6 +1620,8 @@ function resolveSieges(world, state, events) {
   }
 }
 
+import {settleLocalOrder,guardPledge,diversion} from "./balance-of-power.js";
+
 function applyMonthlyGovernance(world, state, events, journal) {
   settlePopulation(world, state);
   settleFields(world,state,events);
@@ -1643,7 +1645,8 @@ function applyMonthlyGovernance(world, state, events, journal) {
     const underSiege = Boolean(state.sieges[city.key]);
 
     const orderShift = tax.orderDelta + (b.academy || 0) * CITY_BUILDINGS_V4.academy.orderPerLv + court.orderBonus + regGov.orderBonus + (refB.orderBonus || 0) + (underSiege ? -8 : 0);
-    city.publicOrder = clamp((Number.isFinite(city.publicOrder) ? city.publicOrder : 78) + orderShift, 0, 100);
+    if(state.council?.realm)settleLocalOrder(state,city,court.orderBonus + regGov.orderBonus + (refB.orderBonus||0));
+    else city.publicOrder = clamp((Number.isFinite(city.publicOrder) ? city.publicOrder : 78) + orderShift, 0, 100);
 
     if (!underSiege) {
       const standingMult = hasDecree(state, city.owner, "standing_army") ? (1 + (NATIONAL_DECREES_V2.standing_army.recruitMult ?? 0.3)) : 1;
@@ -1870,6 +1873,7 @@ function planAiDekad(world, state, events) {
         const distance = state.council ? computeMarchDekads(world, [helper.key, cryCity.key], helper.troopType, state.weather, helperOff, "changshe") : 0;
         const grain = response?.grain ?? (state.council ? campaignMarchGrain(troops, distance, true, state.weather) : 10);
         if (account.grain < grain) continue;
+        if(helper.troops-troops<guardPledge(state,helper))continue;
         helper.troops -= troops;
         if (helper.commander === helperOff.key) helper.commander = null;
         if (helper.governor === helperOff.key) helper.governor = null;
@@ -1898,6 +1902,7 @@ function planAiDekad(world, state, events) {
 
     // 3. Compare viable expeditions after accounting for defended cities and marching supply.
     let bestAttack = null;
+    const viable=[];
     const joint = new Map();
     for (const c of ownedCities) {
       if (state.sieges[c.key] || state.council && columnsAgainst(state,c.key).length) continue;
@@ -1909,7 +1914,7 @@ function planAiDekad(world, state, events) {
         if (state.sieges[target.key] || myArmies.some((army) => army.targetCity === target.key && army.stance !== "retreat")) continue;
         if (state.council && columnsAgainst(view,target.key).some(a=>a.faction!==fk
           && activeTreaty(state,fk,a.faction)?.kind!=="alliance")) continue;
-        const keep = state.council ? defensiveFloor(world,state,c,target.key) : expeditionGarrison(state,c);
+        const keep = state.council ? Math.max(guardPledge(state,c),defensiveFloor(world,state,c,target.key)) : expeditionGarrison(state,c);
         const troops = Math.min(strategy?.target===target.key?5900:3400, Math.round((c.troops - keep) * .83));
         if (troops < MIN_DISPATCH_TROOPS) continue;
         const plan = assessExpedition(world, view, { from: c.key, to: target.key, troops, troopType: c.troopType,
@@ -1926,15 +1931,17 @@ function planAiDekad(world, state, events) {
         const score = plan.advantage - plan.forecast.dekads * .025 + (strategy?.target === target.key ? .55 : 0)
           - trust(state, fk, target.owner) / 150
           + (!state.council?.realm && target.owner === state.player && state.coalitionAlertLevel > 0 ? .1 : 0);
-        if (!bestAttack || score > bestAttack.score) {
-          bestAttack = { from: c, to: target, off, score, troops, forecast: plan.forecast };
-        }
+        const option={from:c,to:target,off,score,troops,forecast:plan.forecast,reserve:plan.reserve};
+        viable.push(option);
+        if (!bestAttack || score > bestAttack.score) bestAttack=option;
       }
     }
 
     // Two trained armies may take a target neither could face alone. Both must pass the
     // normal expedition checks with the other column's actual strength and a shared reserve.
     const orders = bestAttack ? [bestAttack] : [];
+    const second=diversion(view,fk,bestAttack,viable,maxAiArmies-myArmies.length);
+    if(second)orders.push(second);
     if (!bestAttack) for (const candidates of joint.values()) {
       if (candidates.length < 2) continue;
       const pair = candidates.sort((a,b)=>b.advantage-a.advantage).slice(0,2);
@@ -1949,6 +1956,7 @@ function planAiDekad(world, state, events) {
     }
     if (strategy && orders.length) strategy.action = orders.map(o=>cityNameV2(world,o.from.key)).join("、")
       + (orders.length>1?"合兵":"发兵") + "攻"+cityNameV2(world,orders[0].to.key);
+    if(second&&strategy)strategy.action=orders.map(o=>cityNameV2(world,o.from.key)+"攻"+cityNameV2(world,o.to.key)).join("，");
     const latest = Math.max(0,...orders.map(o=>o.forecast.dekads));
     for (const order of orders) {
       const { troops, forecast } = order;
@@ -1969,7 +1977,7 @@ function planAiDekad(world, state, events) {
         formation: pers.formation || "heyi",
       });
       if(state.council)army.training=Math.max(12,(order.from.training||52)-equip(order.from,order.from.troopType,troops));
-      army.delayDekads = latest - forecast.dekads;
+      army.delayDekads = second ? 0 : latest - forecast.dekads;
       order.off.armyId = army.id;
       state.armies.push(army);
       recordCouncilOffensive(world, state, army, events);

@@ -40,7 +40,7 @@ import {
   rewardOfficer, sendOfficerToCorps, serializeStateV2, setAutoGovernance, setAutoPauseMode,
   setCityPolicy, setCitySiegeDefense, setCityTroopType, setSupplyLink, setTacticalMode,
   setTaxLevel, setWeatherFxEnabled, smartAutoDispatch, sowDiscord, stratagemCooldownLeft,
-  tacticalStanceBonus, trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
+  autoResolveTacticalSpec, tacticalStanceBonus, trainingTierFor, transferOfficer, triggerArmyArt, updateCorps, upgradeCityBuilding,
 } from "./engine.js";
 import { importCouncilSave, quarterlyBackupSlot } from "./save-migration.js";
 import { recruitmentOffice, defenseNeed } from "./prefectures.js";
@@ -324,7 +324,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
     const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
     const isMedium = typeof window !== "undefined" && window.innerWidth <= 1320;
-    $("v2-date").textContent = isCompact
+    $("v2-date").textContent = state.council?.realm||isCompact
       ? fName + " · " + cal.short
       : isMedium
         ? `${cal.label}（${fName}·${rp.prestigeRank?.title || rp.current.title}${crownTxt}${phaseTag}）`
@@ -3543,7 +3543,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           <div class="v2-muted">武 ${offP.might + tbP.might}${tbP.might ? `(+${tbP.might})` : ""} · 单挑+${tbP.duelBonus}</div>
           ${tbP.items.length ? `<div style="margin-top:0.25rem">${tbP.items.map((it) => `<span class="v2-treasure-pill">${it.icon} ${esc(it.name)}</span>`).join(" ")}</div>` : ""}
         </div>
-        <div style="font-size:1.35rem;font-weight:800;color:var(--gold)">VS</div>
+        <div style="font-size:1.2rem;font-weight:700;color:var(--gold)">交锋</div>
         <div class="v7-duel-side">
           ${renderOfficerAvatarHtml(offE, offE.faction, { size: "lg" })}
           <div class="v2-badge" style="margin-top:0.25rem;border-color:rgba(218,86,70,0.5)">敌军先锋</div>
@@ -3686,7 +3686,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
 
   function renderTacticalDialog() {
     const state = getState();
-    const spec = state.pendingTacticalBattle;
+    const spec = structuredClone(state.pendingTacticalBattle);
     const dialog = $("tactical-dialog");
     if (!dialog) return;
     if (!spec) {
@@ -3712,6 +3712,8 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const enemyStanceSpec = TACTICAL_STANCES_V8[spec.enemySide.stance || "heyi"] || TACTICAL_STANCES_V8.heyi;
     let chosenStance = spec.playerSide.stance || "heyi";
 
+    const plans={advance:"正面决战",reserve:"留二成后军 · 伤重或第九秒投入"};
+    if(spec.kind!=="siege"||spec.playerSide.role==="attacker")plans.preserve="保全主力 · 折损四成撤军判负";
     let finalBattle=null;
     const showLiveArena = (playback=false) => {
       destroyTacticalCtrl();
@@ -3744,6 +3746,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           <div class="v7-order-strip">
             <span>军令 <strong id="tac-orders">5.0</strong> / 10</span>
             <div style="display:flex;gap:0.4rem">
+              <button type="button" class="v2-btn quiet" id="tac-pause">暂停</button>
               <button type="button" class="v2-btn quiet" id="tac-speed" style="padding:0.22rem 0.55rem;font-size:0.74rem">速度 1×</button>
               <button type="button" class="v2-btn secondary" id="tac-autofinish" style="padding:0.22rem 0.6rem;font-size:0.74rem">立即速决</button>
             </div>
@@ -3777,7 +3780,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           if (pm) pm.style.width = `${h.pMorale}%`;
           if (em) em.style.width = `${h.eMorale}%`;
           if (ord) ord.textContent = h.orders.toFixed(1);
-          if (tmr) tmr.textContent = `${h.elapsed} 秒`;
+          if (tmr) tmr.textContent = `${h.elapsed} 秒${h.latest?" · "+h.latest:""}`;
           if (wl && spec.kind === "siege") wl.textContent = h.wall > 0 ? `城防 ${h.wall}` : "城垣已破";
           body.querySelectorAll("[data-tac-cmd]").forEach((btn) => {
             const cid = btn.dataset.tacCmd;
@@ -3800,9 +3803,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             slot.innerHTML = `
               <div class="v2-card ${outcome.playerWon ? "" : "siege-alert"}" style="margin-top:0.3rem;text-align:center">
                 <strong style="font-size:1.05rem;color:${outcome.playerWon ? "#8df2b0" : "#ff9b89"}">
-                  ${outcome.playerWon ? (outcome.moraleRout ? "胜利 · 敌军溃退" : "会战告捷") : "战败 · 收拢残部"}
+                  ${outcome.withdrawn?"按令撤军":outcome.playerWon ? (outcome.moraleRout ? "胜利 · 敌军溃退" : "会战告捷") : "战败 · 收拢残部"}
                 </strong>
                 <p class="v2-muted" style="margin:0.2rem 0">我军剩余 ${outcome.playerTroopsLeft.toLocaleString()} 人 · 敌军剩余 ${outcome.enemyTroopsLeft.toLocaleString()} 人<br>士气 ${outcome.playerMorale} 对 ${outcome.enemyMorale}${spec.kind==="siege"?` · 城防 ${outcome.wallLeft}`:""}${outcome.counterCount ? ` · 破招 ${outcome.counterCount} 次` : ""}</p>
+                <small class="qh-chronicle">${esc(outcome.moments.map(m=>Math.round(m.tick/30)+"秒 "+m.text).join("　"))}</small>
                 <button type="button" class="v2-btn primary" id="tac-confirm-return" style="width:63%">记录战果，返回地图</button>
                 <button type="button" class="v2-btn quiet" id="tac-replay" style="width:32%">战局回放</button>
               </div>`;
@@ -3828,6 +3832,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       body.querySelectorAll("[data-tac-cmd]").forEach((btn) => {
         btn.addEventListener("click", () => activeTacticalCtrl?.triggerCommand(btn.dataset.tacCmd));
       });
+      $("tac-pause").onclick=e=>{e.currentTarget.textContent=activeTacticalCtrl?.pause()?"继续":"暂停";};
       $("tac-speed")?.addEventListener("click", (ev) => {
         const sp = activeTacticalCtrl?.toggleSpeed() || 1;
         ev.currentTarget.textContent = `速度 ${sp}×`;
@@ -3844,7 +3849,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <div class="v2-badge" style="margin-top:0.25rem">我军 · ${esc(spec.playerSide.factionName)}</div>
             <strong style="font-size:1.02rem">${esc(spec.playerSide.officerName)}</strong>
             <div class="v2-muted">兵力 ${spec.playerSide.troops.toLocaleString()} · 统${spec.playerSide.command}</div>
-            <div class="v2-muted" style="font-size:0.72rem;color:${pTr.color}">${pTr.icon}${esc(pTr.name)}(${pTr.value}) · ${pFat.icon}${esc(pFat.label)}</div>
+            <div class="v2-muted" style="font-size:0.72rem;color:${pTr.color}">${esc(pTr.name)} · ${pTr.value}　${esc(pFat.label)}</div>
             ${pElite ? `<span class="v7-elite-pill" style="--el-col:${pElite.badgeColor}">${pElite.icon} ${esc(pElite.name)}</span>` : ""}
           </div>
           <div style="text-align:center">
@@ -3857,7 +3862,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
             <div class="v2-badge" style="margin-top:0.25rem;border-color:rgba(218,86,70,0.5)">敌军 · ${esc(spec.enemySide.factionName)}</div>
             <strong style="font-size:1.02rem">${esc(spec.enemySide.officerName)}</strong>
             <div class="v2-muted">兵力 ${spec.enemySide.troops.toLocaleString()} · 统${spec.enemySide.command}</div>
-            <div class="v2-muted" style="font-size:0.72rem;color:${eTr.color}">${eTr.icon}${esc(eTr.name)}(${eTr.value}) · ${eFat.icon}${esc(eFat.label)}</div>
+            <div class="v2-muted" style="font-size:0.72rem;color:${eTr.color}">${esc(eTr.name)} · ${eTr.value}　${esc(eFat.label)}</div>
             ${eElite ? `<span class="v7-elite-pill" style="--el-col:${eElite.badgeColor}">${eElite.icon} ${esc(eElite.name)}</span>` : ""}
           </div>
         </div>
@@ -3877,6 +3882,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           <p class="v2-muted" style="font-size:0.72rem;margin:0.25rem 0 0">${esc(TACTICAL_STANCES_V8[chosenStance]?.desc || "")} · 敌军蓄力时可用「伏兵破招」打断。</p>
         </div>
 
+        <label class="qh-plan">临阵方略<select id="tac-plan">${Object.entries(plans).map(([k,v])=>`<option value="${k}" ${spec.battlePlan===k?"selected":""}>${v}</option>`).join("")}</select></label>
         <div style="display:flex;gap:0.55rem;flex-wrap:wrap;margin-top:0.2rem">
           <button type="button" class="v2-btn primary" id="btn-tac-enter" style="flex:1.4">亲临督战</button>
           <button type="button" class="v2-btn quiet" id="btn-tac-auto" style="flex:1">委任主将</button>
@@ -3888,10 +3894,12 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           renderBriefing();
         });
       });
+      $("tac-plan").onchange=e=>{spec.battlePlan=e.target.value;};
       $("btn-tac-enter")?.addEventListener("click", () => showLiveArena());
       $("btn-tac-auto")?.addEventListener("click", () => {
         spec.playerSide.stance = chosenStance;
-        const ok = applyCommand((s) => resolvePendingTacticalBattle(world, s, null));
+        const result=autoResolveTacticalSpec(spec);
+        const ok = applyCommand((s) => resolvePendingTacticalBattle(world, s, result));
         if (ok) {
           closeDialogSafe(dialog);
           delete dialog.dataset.battleId;

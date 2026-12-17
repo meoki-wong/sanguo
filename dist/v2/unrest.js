@@ -32,7 +32,7 @@ export function grievance(state, city) {
 export function canAid(state, c) {
   const f = state.factions[c.owner];
   if (state.sieges[c.key]) return "围城中，须先解围";
-  if (state.turn - (c.lastAid ?? -3) < 3) return "赈粮尚在分发";
+  if (c.reliefUntil>=state.turn||state.turn - (c.lastAid ?? -3) < 3) return "赈粮尚在分发";
   if (!c.unrest && c.publicOrder >= 65) return "地方已安定";
   if (f.treasury < unrestRules.coins || f.grain < unrestRules.grain) return "赈济需 12 钱、18 粮";
   return "";

@@ -170,7 +170,7 @@ def scout(b,url,w,h):
         raise
     finally:ctx.close()
 
-def battle(b,url,w,h):
+def battle(b,url,w,h,reserve=False):
     ctx,p,errors,hit=q["new_session"](b,url,w,h)
     try:
         hit("#entry-new")
@@ -185,8 +185,18 @@ def battle(b,url,w,h):
         assert "寿春" in before["pendingTacticalBattle"]["title"]
         dock=p.locator("#v2-pending-dock button").filter(has_text="亲临督战")
         dock.tap() if w<700 else dock.click()
+        if reserve:
+            p.select_option('#tac-plan','reserve')
+            shot(p,"briefing",w)
         hit("#btn-tac-enter")
         p.wait_for_selector("#v7-tactical-canvas[data-art][data-formations]")
+        if reserve:
+            hit('#tac-pause')
+            p.wait_for_timeout(120)
+            clock=p.locator('#tac-timer').inner_text()
+            p.wait_for_timeout(560)
+            assert clock==p.locator('#tac-timer').inner_text()
+            hit('#tac-pause')
         hit("[data-tac-cmd=fire_attack]")
         hit("#tac-speed")
         p.wait_for_timeout(1000)
@@ -194,10 +204,18 @@ def battle(b,url,w,h):
         hit("#tac-autofinish")
         result=p.locator("#tac-result-slot p").inner_text()
         assert "士气" in result and "城防" in result
+        if reserve:
+            marks=p.locator('.qh-chronicle').inner_text()
+            assert "后军投入" in marks
+            assert '我军剩余 '+p.locator('#tac-p-troops').inner_text() in result
+            assert '敌军剩余 '+p.locator('#tac-e-troops').inner_text() in result
+            assert p.locator('#tac-wall').inner_text() in result
+            shot(p,"result",w)
         hit("#tac-replay")
         p.wait_for_timeout(600)
         hit("#tac-autofinish")
         assert result==p.locator("#tac-result-slot p").inner_text()
+        if reserve:assert marks==p.locator('.qh-chronicle').inner_text()
         assert save(p)["battleReports"]==before["battleReports"]
         hit("#tac-confirm-return")
         assert not save(p).get("pendingTacticalBattle")

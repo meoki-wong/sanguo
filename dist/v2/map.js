@@ -144,6 +144,11 @@ export function createMapV2(world, stage, callbacks = {}) {
   let suppressClickUntil = 0;
 
   // Reusable DOM pins
+  let trace;
+  const convoy=document.createElement("button");
+  convoy.type="button";convoy.className="qh-convoy";convoy.hidden=true;
+  convoy.addEventListener("click",()=>{if(trace)callbacks.onCargo?.(trace);});
+  stage.append(convoy);
   const cityPins = new Map();
   const armyPins = new Map();
   let mapExclusions = [];
@@ -230,7 +235,7 @@ export function createMapV2(world, stage, callbacks = {}) {
 
     let topInset = 0;
     let bottomInset = 0;
-    if (window.innerWidth <= 900 && document.body.dataset.immersive !== "true") {
+    if (window.innerWidth <= 900 && document.body.dataset.immersive !== "true" && !document.body.classList.contains("quanheng")) {
       const topbar = document.querySelector(".v2-topbar");
       if (topbar) {
         const tb = topbar.getBoundingClientRect();
@@ -300,7 +305,7 @@ export function createMapV2(world, stage, callbacks = {}) {
 
   function animateCamera(toZoom, toX, toY, duration = 260) {
     cancelCameraAnim();
-    const z = clamp(toZoom, 1, 4.5);
+    const z = clamp(toZoom, 1, state?.council?.realm?8:4.5);
     const xm = field[0].span / (2 * z);
     const ym = field[1].span / (2 * z);
     const tx = clamp(toX, xm, width - xm);
@@ -638,7 +643,10 @@ export function createMapV2(world, stage, callbacks = {}) {
       const isPass = Boolean(HISTORICAL_PASSES[eKey]);
       const ownAdj = state.cities[a]?.owner === state.player || state.cities[b]?.owner === state.player;
       const showAnchor = overlayMode === "forts" && (isPass || ownAdj);
-      const showZoomPass = isPass && camera.zoom >= 1.9;
+      if(state.council?.realm&&overlayMode==="forts"&&!ownAdj&&!fort&&!isPass)continue;
+      if(trace?.inspect&&!fort&&trace.edge!==eKey)continue;
+      const showZoomPass = isPass && camera.zoom >= (state.council?.realm?4.35:1.9);
+      if(state.council?.realm&&overlayMode==="standard"&&trace&&!fort)continue;
       if (camera.zoom < 1.35 && !showAnchor && selectedEdgeKey !== eKey && fort?.faction !== state.player) continue;
       if (!fort && !showAnchor && !showZoomPass && selectedEdgeKey !== eKey) continue;
 
@@ -680,25 +688,31 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
       if (out) continue;
 
-      const tf = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%)`;
+      const spread=state.council?.realm&&overlayMode==="forts";
+      const small=spread&&!fort;
+      const [mx,my]=spread?markerPosition(px,py,small?15:31,small?15:22,rect,mapExclusions):[px,py];
+      const tf = `translate3d(${mx.toFixed(1)}px,${my.toFixed(1)}px,0) translate(-50%,-50%)`;
       if (pin.lastTransform !== tf) {
         pin.btn.style.transform = tf;
         pin.lastTransform = tf;
       }
-      mapExclusions.push([px-32, py-11, px+32, py+11]);
-      pin.btn.dataset.selected = String(selectedEdgeKey === eKey);
+      pin.btn.classList.toggle("qh-works",!!spread);
+      pin.btn.style.setProperty("--pin-length",Math.hypot(px-mx,py-my)+"px");
+      pin.btn.style.setProperty("--pin-angle",Math.atan2(py-my,px-mx)+"rad");
+      mapExclusions.push(small?[mx-15,my-15,mx+15,my+15]:[mx-31, my-22, mx+31, my+22]);
+      pin.btn.dataset.selected = String(selectedEdgeKey === eKey||trace?.edge===eKey);
       pin.btn.dataset.built = String(Boolean(fort));
 
       if (fort) {
         const fSpec = FORT_CATALOG[fort.kind] || FORT_CATALOG.gate;
-        pin.icon.textContent = fSpec.icon;
+        pin.icon.textContent = state.council?.realm?"":fSpec.icon;
         pin.name.textContent = HISTORICAL_PASSES[eKey] ? HISTORICAL_PASSES[eKey].split("·")[0] : fSpec.name.slice(0, 2);
         pin.btn.style.setProperty("--force", factionColor(fort.faction));
         pin.hpWrap.hidden = false;
         pin.hpBar.style.width = `${Math.max(6, Math.round((fort.hp / Math.max(1, fort.hpMax)) * 100))}%`;
         pin.btn.setAttribute("aria-label", `${edgeDisplayName(world, a, b)} ${fSpec.name}`);
       } else {
-        pin.icon.textContent = "⚒️";
+        pin.icon.textContent = state.council?.realm?"＋":"⚒️";
         pin.name.textContent = HISTORICAL_PASSES[eKey] ? HISTORICAL_PASSES[eKey].split("·")[0] : "筑堡";
         pin.btn.style.removeProperty("--force");
         pin.hpWrap.hidden = true;
@@ -775,7 +789,9 @@ export function createMapV2(world, stage, callbacks = {}) {
       const tSpec = TROOP_TYPES[city.troopType] || TROOP_TYPES.infantry;
       const trapIcon = (!state.council?.realm||seen.exact)&&city.trap && DEFENSE_TRAPS[city.trap.id] ? DEFENSE_TRAPS[city.trap.id].icon : "";
       const kText=seen.at===null?"未明":(seen.exact?"":"约")+(seen.number>=1000?(seen.number/1000).toFixed(1)+"k":String(seen.number));
-      if (overlayMode === "troops" || selectedCity === c.key || besieged || camera.zoom >= 1.38) {
+      const relevant=trace&&(trace.from===c.key||trace.to===c.key);
+      pin.btn.dataset.route=String(!!relevant);
+      if (overlayMode === "troops" || !trace&&(selectedCity === c.key || besieged || camera.zoom >= (state.council?.realm?4.35:1.38))) {
         pin.meta.textContent = (trapIcon ? "伏 " : "") + kText;
       } else {
         pin.meta.textContent = trapIcon || "";
@@ -808,7 +824,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       a.pin.hit.style.clipPath="polygon("+poly.map(v=>(v[0]+18).toFixed(2)+"px "+(v[1]+18).toFixed(2)+"px").join(",")+")";
     }
     entries.sort((a, b) => {
-      const p = (it) => (it.c.key === selectedCity ? 10 : it.besieged ? 8 : it.city.owner === state.player ? 5 : 1);
+      const p = (it) => (it.pin.btn.dataset.route==="true"?15:it.c.key === selectedCity ? 10 : it.besieged ? 8 : it.city.owner === state.player ? 5 : 1);
       return p(b) - p(a);
     });
 
@@ -829,6 +845,9 @@ export function createMapV2(world, stage, callbacks = {}) {
         pin.label.hidden = true;
         continue;
       }
+      if(trace?.inspect&&pin.btn.dataset.route!=="true"&&isH5){pin.label.hidden=true;continue;}
+      if(state.council?.realm&&overlayMode==="forts"&&pin.btn.dataset.route!=="true"&&c.key!==selectedCity&&!item.besieged&&city.owner!==state.player){pin.label.hidden=true;continue;}
+      if(trace&&overlayMode==="standard"&&pin.btn.dataset.route!=="true"&&isH5){pin.label.hidden=true;continue;}
       const w = name.length * (anchor ? 14 : 12) + (pin.meta.textContent ? 58 : 16);
       const candidates = [
         ["right", [px + 12, py - 12, px + 12 + w, py + 12]],
@@ -841,7 +860,7 @@ export function createMapV2(world, stage, callbacks = {}) {
         && !occupied.some(ob => boxOverlap(ob, box))
         && !placedLabels.some(ob => boxOverlap(ob, box))
       ));
-      pin.label.hidden = !chosen && c.key !== selectedCity;
+      pin.label.hidden = !chosen && c.key !== selectedCity&&pin.btn.dataset.route!=="true";
       if (anchor) {
         if (chosen) labeledOwners.add(city.owner);
         else {
@@ -901,7 +920,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       markerLayer.dataset.zoomLod = lod;
     }
 
-    hinterland(ctx,state,cityPositions,z,fit.scale,seasonKey,overlayMode);
+    if(!state.council?.realm||overlayMode==="economy"||(!trace&&z>=4.35))hinterland(ctx,state,cityPositions,z,fit.scale,seasonKey,overlayMode);
     const theatres=[state.council?.operation,...state.council?.wings||[]].filter(Boolean);
     for(const [rank,march] of theatres.entries()){
       const target=cityPositions.get(march.city);
@@ -931,7 +950,7 @@ export function createMapV2(world, stage, callbacks = {}) {
       ctx.restore();
     }
     // Selected city neighbor links highlight
-    if (selectedCity && cityByKey.has(selectedCity)) {
+    if (!trace&&selectedCity && cityByKey.has(selectedCity)) {
       const sc = cityByKey.get(selectedCity);
       const sp = cityPositions.get(selectedCity);
       for (const nb of sc.links) {
@@ -1217,6 +1236,28 @@ export function createMapV2(world, stage, callbacks = {}) {
       staticPinsDirty = false;
     }
     syncArmyPins(rect, fit);
+    convoy.hidden=true;
+    if(trace&&cityPositions.has(trace.from)&&cityPositions.has(trace.to)){
+      const points=[trace.from,trace.to].map(k=>{
+        const [x,y]=toView(cityPositions.get(k));
+        return [fit.left+x*fit.scale,fit.top+y*fit.scale];
+      });
+      const [[x,y],[u,v]]=points;
+      const delivered=!!trace.result;
+      const at=trace.preview ? .5 : delivered?1:Math.max(0,1-(trace.due-state.turn)/(trace.rerouted?2:3));
+      ctx.save();ctx.setTransform(ratio,0,0,ratio,0,0);
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);
+      ctx.strokeStyle="#32190ddb";ctx.lineWidth=6;ctx.stroke();
+      ctx.strokeStyle="#ffe3a2";ctx.lineWidth=3;ctx.setLineDash(delivered?[]:[7,4]);ctx.stroke();
+      ctx.setLineDash([]);ctx.fillStyle="#8c301f";ctx.beginPath();
+      ctx.arc(x+(u-x)*at,y+(v-y)*at,6,0,Math.PI*2);ctx.fill();ctx.lineWidth=2;ctx.stroke();ctx.restore();
+      const left=(x+u)/2,top=state.pendingEvent&&Math.min(y,v)<118?Math.max(y,v)+23:Math.min(y,v)-57;
+      if(!trace.inspect&&left>=0&&left<=rect.width&&top>=0&&top<rect.height-55){
+        convoy.hidden=false;convoy.style.left=Math.max(74,Math.min(rect.width-74,left))+"px";convoy.style.top=top+"px";
+        const label=trace.march?"调兵 · "+trace.size+" 人":(trace.preview?"拟运":delivered?trace.result==="履约"?"入仓":"退回":"在途")+" · "+trace.size+" 石";
+        if(convoy.textContent!==label)convoy.textContent=label;
+      }
+    }
 
     perfStats.lastDrawMs = Number((performance.now() - tStart).toFixed(2));
     perfStats.drawCount += 1;
@@ -1283,7 +1324,7 @@ export function createMapV2(world, stage, callbacks = {}) {
     const { rect, fit } = layout;
     const anchorView = clientToView(ev.clientX, ev.clientY, rect, fit);
     const anchorWorld = viewToWorld(anchorView);
-    const nextZoom = clamp(camera.zoom * Math.exp(-ev.deltaY * (ev.deltaMode === 0 ? 0.0015 : 0.022)), 1, 4.5);
+    const nextZoom = clamp(camera.zoom * Math.exp(-ev.deltaY * (ev.deltaMode === 0 ? 0.0015 : 0.022)), 1, state?.council?.realm?8:4.5);
     camera.zoom = nextZoom;
     camera.x = anchorWorld[0] - (anchorView[0] - center[0]) / nextZoom;
     camera.y = anchorWorld[1] - (anchorView[1] - center[1]) / nextZoom;
@@ -1356,7 +1397,7 @@ export function createMapV2(world, stage, callbacks = {}) {
         const [p1, p2] = [...pointers.values()];
         const dist = Math.hypot(p1[0] - p2[0], p1[1] - p2[1]);
         if (panState.dist > 5) {
-          camera.zoom = clamp(panState.zoom * (dist / panState.dist), 1, 4.5);
+          camera.zoom = clamp(panState.zoom * (dist / panState.dist), 1, state?.council?.realm?8:4.5);
           const mid=clientToView((p1[0]+p2[0])/2,(p1[1]+p2[1])/2,layout.rect,fit);
           camera.x=panState.anchor[0]-(mid[0]-center[0])/camera.zoom;
           camera.y=panState.anchor[1]-(mid[1]-center[1])/camera.zoom;
@@ -1388,11 +1429,25 @@ export function createMapV2(world, stage, callbacks = {}) {
         scheduleDraw(false);
       }
     }
-    if (panState?.pinch) suppressClickUntil=performance.now()+160;
+    if (panState?.pinch||panState?.moved) suppressClickUntil=performance.now()+160;
     pointers.delete(ev.pointerId);
     if (pointers.size === 0) panState = null;
   };
   stage.addEventListener("click",event=>{
+    if(state?.council?.realm&&event.detail&&performance.now()>=suppressClickUntil&&!corpsOrderMode&&event.target.closest(".v2-city-pin,.v2-fort-pin,.v2-army-pin")){
+      const nodes=document.elementsFromPoint(event.clientX,event.clientY).map(n=>n.closest(".v2-city-pin,.v2-fort-pin,.v2-army-pin")).filter(Boolean);
+      const list=[...new Set(nodes)].map(n=>{
+        const {city,armyId,edgeKey}=n.dataset,box=n.getBoundingClientRect();
+        const distance=Math.hypot(event.clientX-box.x-box.width/2,event.clientY-box.y-box.height/2);
+        const a=state.armies.find(t=>String(t.id)===armyId);
+        return {page:city?"city":edgeKey?"edge":"column",key:city||edgeKey||a?.id,
+          score:distance-(state.sieges[city]||a?.supplyCut?100:0)};
+      }).filter(x=>x.key!=null).sort((a,b)=>a.score-b.score);
+      if(list.length>1){
+        event.preventDefault();event.stopImmediatePropagation();callbacks.onGroup?.(list);return;
+      }
+    }
+    if(performance.now()>=suppressClickUntil && !event.target.closest("button,select,input,a,[role=button],.v2-label")) callbacks.onClear?.();
     if (performance.now()<suppressClickUntil && event.detail>0 && event.target.closest(".v2-city-pin,.v2-fort-pin,.v2-army-pin")) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1406,11 +1461,27 @@ export function createMapV2(world, stage, callbacks = {}) {
   });
 
   return {
+    traceSupply(trip){
+      trace=trip;
+      stage.classList.toggle("qh-tracing",!!trip);
+      scheduleDraw(true);
+    },
+    focusRoute(from,to){
+      const a=cityPositions.get(from),b=cityPositions.get(to);if(!a||!b)return;
+      animateCamera(window.innerWidth<=900?5.25:3.2,(a[0]+b[0])/2,(a[1]+b[1])/2,240);
+    },
     render(nextState, { city, armyId, edgeKey: eKey, overlay } = {}) {
       state = nextState;
       if (city !== undefined) selectedCity = city;
       if (armyId !== undefined) selectedArmyId = armyId;
       if (eKey !== undefined) selectedEdgeKey = eKey;
+      if(overlay==="forts"&&overlayMode!==overlay&&state.council?.realm&&camera.zoom<2.6){
+        const own=Object.values(state.cities).filter(c=>c.owner===state.player).map(c=>cityPositions.get(c.key));
+        if(own.length){
+          const mid=i=>own.reduce((n,t)=>n+t[i],0)/own.length;
+          animateCamera(window.innerWidth<=900?4.2:3.2,mid(0),mid(1),230);
+        }
+      }
       if (overlay !== undefined) overlayMode = overlay;
       staticPinsDirty = true;
       draw();
