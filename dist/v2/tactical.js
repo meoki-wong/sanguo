@@ -1,6 +1,6 @@
 // 经略三国 8.0 — 兵法战术会战沙盘（战前阵型克制 + 险关/江渡/平野地形宽度 + 敌将蓄力破招反制 + 士气炸营）
 
-import {rampart} from "./terrain-details.js";
+import {rampart,unitDetail,siegeEngine} from "./terrain-details.js";
 import {
   TROOP_TYPES, cityByKey, cityNameV2, clamp, factionColor, factionNameV2, roadTerrain,
   troopCounterEffect,
@@ -722,13 +722,16 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
 
     if (Math.random() < sdt * 3.8) {
       const fromP = Math.random() < 0.52;
-      sim.projectiles.push({
-        x: fromP ? 220 : 500,
-        y: lanes[0] + Math.random() * (lanes[4] - lanes[0]),
-        tx: fromP ? 460 + Math.random() * 60 : 210 + Math.random() * 60,
-        ty: lanes[0] + Math.random() * (lanes[4] - lanes[0]),
-        p: 0,
-        color: fromP ? "#f7d774" : "#ff866b",
+      const side=fromP?"player":"enemy",lane=Math.floor(Math.random()*5);
+      const archer=sim.squads.find(q=>q.side===side&&q.lane===lane);
+      const mark=sim.squads.find(q=>q.side!==side&&q.lane===lane);
+      const siegeShot=archer.type==="siege";
+      const count=archer.type==="archer"?5:siegeShot?1:2;
+      for(let i=0;i<count;i++)sim.projectiles.push({
+        x:archer.x+Math.random()*10-5,y:archer.y-15-i,
+        tx:mark.x+Math.random()*18-9,ty:mark.y-i*2,
+        p:0,stone:siegeShot,
+        color:fromP?"#f7d774":"#ffa16b"
       });
     }
     for (const pr of sim.projectiles) pr.p += sdt * 1.9;
@@ -946,7 +949,7 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
     for (const sq of sim.squads) {
       const frac = sq.side === "player" ? pAliveFrac : eAliveFrac;
       if (frac <= 0.02) continue;
-      const bob = Math.sin(sim.elapsed * 6 + sq.lane * 1.4) * 2.2;
+      const bob = Math.sin(sim.elapsed * 5 + sq.lane * 1.4) * (sq.type==="navy"?1.4:.45);
       const sx = sq.x;
       const sy = sq.y + bob;
 
@@ -959,7 +962,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const size = (44 + 19 * frac) * (.76 + sy / (H * 2));
       // A river port can be besieged on land. Show its crews ashore at the walls.
       const figure = sq.type === "navy" && (isSiege || terrain !== "river") ? "archer" : sq.type;
-      const useHost = hosts.naturalWidth && figure !== "navy";
+      const useHost = hosts.naturalWidth && figure !== "navy" && figure!=="siege";
+      unitDetail(ctx,sx,sy,size,sq,figure,sim.elapsed,frac);
       if (useHost || formations.naturalWidth) {
         const frame = formationFrames[figure] || formationFrames.infantry;
         ctx.save();
@@ -970,7 +974,8 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
           const w=hosts.naturalWidth/2, h=hosts.naturalHeight/2;
           const lane = figure === "cavalry" ? 1 : figure === "archer" ? 2 : 0;
           ctx.drawImage(hosts,w*(lane%2)+1,lane===2?h:0,w-2,h-2,-size*.5,-size,size,size);
-        } else ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
+        } else if(figure==="siege")siegeEngine(ctx,size,sim.elapsed+sq.lane*.15);
+        else ctx.drawImage(formations, ...frame, -size / 2, -unitHeight, size, unitHeight);
         ctx.restore();
         canvas.dataset.formations = "painted";
       } else {
@@ -991,6 +996,11 @@ export function mountTacticalBattleCanvas(canvas, spec, { sound, playerStance = 
       const x = pr.x + (pr.tx - pr.x) * pr.p;
       const y = pr.y + (pr.ty - pr.y) * pr.p - 136*pr.p*(1-pr.p);
       ctx.save();
+      if(pr.stone){
+        ctx.shadowColor="#271f18";ctx.shadowBlur=5;
+        ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fillStyle="#584334";ctx.fill();
+        ctx.strokeStyle="#ddac68";ctx.lineWidth=1;ctx.stroke();ctx.restore();continue;
+      }
       ctx.strokeStyle = pr.color;
       ctx.lineWidth = 1.8;
       ctx.beginPath();

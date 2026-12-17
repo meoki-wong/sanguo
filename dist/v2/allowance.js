@@ -1,5 +1,5 @@
 import { serviceTypes } from "./seasons.js";
-import { councilBalance } from "./national-council.js";
+import { councilBalance, commitments } from "./national-council.js";
 
 export const limits = {
   coins: ["每月用钱", "钱", "所有委任合计最多用多少钱。营建、礼聘、征兵和操练共用。"],
@@ -39,8 +39,9 @@ export function allowancePanel(state, draft, expanded, permissions, clear, node)
       summary.append(tile);
     }
     const floor = Math.floor(stock.treasury-draft.retainCoins);
+    const held=commitments(state,next);
     const line = "国库 "+Math.floor(stock.treasury)+" 钱，留 "+draft.retainCoins+" 钱，月额尚余 "
-      + Math.max(0,draft.coins-(used?.coins||0))+" 钱，取较小值可拨 "+Math.max(0,Math.min(floor,draft.coins-(used?.coins||0)))+" 钱。国粮留 "+draft.retainGrain+"。";
+      + Math.max(0,draft.coins-(used?.coins||0))+" 钱，"+(held.coins?"接管预留 "+held.coins+" 钱 "+held.grain+" 粮，扣除后":"取较小值")+"可拨 "+room.coins+" 钱。国粮留 "+draft.retainGrain+"。";
     const service=serviceTypes[state.council.service]||serviceTypes.regular;
     const lots = Math.min(Math.floor(room.coins/(service.goldCost||22)),Math.floor(room.grain/(service.grainCost||16)));
     const levy = !permissions.autoRecruit ? "官员征募已关闭。"

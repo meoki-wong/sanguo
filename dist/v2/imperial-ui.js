@@ -1,16 +1,17 @@
 import { cityByKey,cityNameV2,formatCalendar,isHostileV2 } from "./constants.js";
 import { heroPortraitUrl } from "./portraits.js";
 import { modes,govern,petitions,decide } from "./regency.js";
-import { frontTargets,postures,warPlan,authorizeWar,changeWar } from "./expeditions.js";
+import {sighting,scout,countReport} from "./signals.js";
+import { frontTargets,postures,warPlan,commissionFront,commandFront,fronts } from "./expeditions.js";
 import { treaties,covenant } from "./compacts.js";
 import { season,serviceTypes } from "./seasons.js";
 import { nationalCensus } from "./households.js";
 
 export function imperialDesk(world,{content,mutate,select,button,node,card,group,leave,api,desc,rerender}){
   const label=k=>cityNameV2(world,k);
-  let place,scope="city",style="concert",partner,deal="trade",key,foe,approval;
+  let chosen,place,scope="city",style="concert",partner,deal="trade",key,foe,approval;
   function reset(focus){
-    place=focus;scope="city";style="concert";deal="trade";key=focus;partner=foe=approval=undefined;
+    chosen=null;place=focus;scope="city";style="concert";deal="trade";key=focus;partner=foe=approval=undefined;
   }
   const locate=k=>button("看地图","locate-"+k,()=>leave(api.locate,k));
   function options(title,rows,value,change){
@@ -74,8 +75,19 @@ export function imperialDesk(world,{content,mutate,select,button,node,card,group
     content.append(group(button("详查待决","memorial-pending",()=>select("pending")),button("核定方略","memorial-policy",()=>select("policy"))));
   }
   function campaign(s){
-    const d=s.council,op=d.operation;
-    const targets=frontTargets(world,s);
+    const d=s.council,list=fronts(s);
+    const targets=frontTargets(world,s).filter(k=>!list.some(o=>o.city===k||o.scope==="realm"&&o.enemy===s.cities[k].owner));
+    if(chosen==null&&place)chosen=list.find(o=>o.city===place)?.id||(list.length<4&&targets.includes(place)?"new":null);
+    const op=chosen==="new"&&list.length<4&&targets.length?null:list.find(o=>o.id===chosen)||list[0];
+    const strength=k=>{
+      const seen=sighting(s,s.player,s.cities[k]);
+      return (seen.exact?"":"约 ")+seen.number;
+    };
+    if(list.length){
+      const items=list.map((o,i)=>[o.id,(i===0?"主战 · ":"协同 · ")+label(o.city)]);
+      if(list.length<4&&targets.length)items.push(["new","＋ 开辟战区"]);
+      content.append(switches(Object.fromEntries(items),op?.id||"new","theatre-",k=>{chosen=k;place=undefined;scope="city";style="concert";}));
+    }
     const status=op?op.phase:"筹划";
     content.append(heading("大 将 军 府　 /　"+status,op?"经略"+label(op.first):"议定战役",op?
       "已调动 "+op.mobilized+" 人次　出动耗粮 "+op.grain+" 石　取城 "+op.captured.length+" 座":
@@ -85,12 +97,12 @@ export function imperialDesk(world,{content,mutate,select,button,node,card,group
       const at=s.cities[op.city],tr=d.transitions[op.city];
       const army=s.armies.filter(a=>a.operation===op.id);
       content.append(card((op.paused?"暂缓发兵 · ":"")+postures[op.style]+" · "+(op.scope==="city"?"夺一城":"平定全境"),
-        desc("当前目标　"+label(op.city)+" · "+s.factions[at.owner].name+"　驻军 "+at.troops+"　城防 "+at.wall+"/"+at.wallMax),
+        desc("当前目标　"+label(op.city)+" · "+s.factions[at.owner].name+"　驻军 "+strength(op.city)+"　城防 "+at.wall+"/"+at.wallMax),
         ...army.map(a=>desc((s.officers[a.officer]?.name||"行军")+"领 "+a.troops+" 人，"+(a.supplyCut?"粮道被截":"补给通畅"))),
         ...(tr&&!tr.finished?[button(tr.signed?"查看接管":"批准战后接管","op-recovery",()=>select("pending"),"primary")]:[]),
-        group(locate(op.city),button(op.paused?"恢复调度":"暂缓发兵","op-pause",()=>mutate(x=>changeWar(x,"pause",world),"已更新。")),
-        button("撤销战役","op-recall",()=>mutate(x=>changeWar(x,"recall",world),"已下令撤军。"))),
-        group(...Object.entries(postures).filter(([k])=>k!==op.style).map(([k,v])=>button("改为"+v,"op-"+k,()=>mutate(x=>changeWar(x,k,world),"已变更军令。")))),
+        group(...(op!==list[0]?[button("优先拨给","op-lead",()=>mutate(x=>commandFront(world,x,op.id,"lead"),"已改为主战区。"))]:[]),locate(op.city),button(op.paused?"恢复调度":"暂缓发兵","op-pause",()=>mutate(x=>commandFront(world,x,op.id,"pause"),"已更新。")),
+        button("撤销战役","op-recall",()=>mutate(x=>commandFront(world,x,op.id,"recall"),"已下令撤军。"))),
+        group(...Object.entries(postures).filter(([k])=>k!==op.style).map(([k,v])=>button("改为"+v,"op-"+k,()=>mutate(x=>commandFront(world,x,op.id,k),"已变更军令。")))),
         desc("暂缓仅阻止新调度。在途部队仍会执行原令。")));
       content.append(card("军府递报",...lines));
     }else if(targets.length&&s.cities[place]&&s.cities[place].owner!==s.player&&!targets.includes(place)){
@@ -105,7 +117,8 @@ export function imperialDesk(world,{content,mutate,select,button,node,card,group
       const aim=s.factions[plan.enemy].name;
       const bound=!d.policy||d.mode==="direct";
       content.append(card("进取方向",
-        options("目标",targets.map(k=>[k,label(k)+" · "+s.factions[s.cities[k].owner].name+" · "+s.cities[k].troops+" 兵"]),place,k=>place=k),
+        options("目标",targets.map(k=>[k,label(k)+" · "+s.factions[s.cities[k].owner].name+" · "+strength(k)+" 兵"]),place,k=>place=k),
+        ...(d.dynasty&&!sighting(s,s.player,s.cities[place]).exact?[button("斥候探明 · 10 钱","march-scout",()=>mutate(x=>scout(world,x,place),"六旬内采用实报。"))]:[]),
         switches({city:"夺取一城",realm:"平定"+aim+"全境"},scope,"scope-",x=>scope=x),
         switches(postures,style,"posture-",x=>style=x),
         desc({cautious:"留足侧翼，更有把握时单路进攻。",concert:"优先两路同抵，第二路不足时可单路行动。",raid:"压低留守，争夺战机。后方失守风险更高。"}[style]),
@@ -115,14 +128,14 @@ export function imperialDesk(world,{content,mutate,select,button,node,card,group
         ...plan.options.slice(0,3).map(l=>desc(label(l.id)+" · "+(l.officer?.name||"待任")+"　"+(l.issue||"可出 "+l.troops+" 人 · 留 "+l.keep+" 人 · "+l.eta+" 旬"))),
         desc("风险　"+(plan.stop||"敌援可能改变战局")+(plan.secondary?"。须防另一线的"+label(plan.secondary)+"失守。":"。")),
         group(bound?button("先开启委任","op-govern",()=>select("memorial"),"primary"):
-          button(plan.stop?"批准备战":"批准出师","op-authorize",()=>mutate(x=>authorizeWar(world,x,place,style,scope),"军令已下。推进一旬执行。",()=>{content.scrollTop=0;}),"primary"),
+          button(plan.stop?"批准备战":"批准出师","op-authorize",()=>mutate(x=>commissionFront(world,x,place,style,scope),"军令已下。推进一旬执行。",()=>{chosen=null;content.scrollTop=0;}),"primary"),
           locate(place),button("调整预算","op-plan",()=>select("policy"))));
       const dock=recap.lastElementChild;
       dock.classList.add("imperial-march-actions");
       content.append(recap,dock);
     }else content.append(card("暂无接壤敌城",desc("盟约阻止进军，或当前边界已无敌国。")));
     for(const war of d.wars||[])content.append(card(label(war.first)+" · "+war.phase,
-      desc("用时 "+(war.end-war.start)+" 旬　动员 "+war.mobilized+" 人次　耗粮 "+war.grain+" 石"),...war.log.slice(-3).map(x=>desc(x.text))));
+      desc("用时 "+(war.end-war.start)+" 旬　动员 "+war.mobilized+" 人次　耗粮 "+war.grain+" 石"),...(war.net!=null?[desc("同时期全国净增 "+war.net+" 城"+(war.lost?.length?"，失去 "+war.lost.map(label).join("、"):"，未失旧境"))]:[]),...war.log.slice(-3).map(x=>desc(x.text))));
   }
   function embassies(s){
     const p=s.player,others=Object.keys(s.factions).filter(k=>k!==p&&Object.values(s.cities).some(c=>c.owner===k));
@@ -139,7 +152,7 @@ export function imperialDesk(world,{content,mutate,select,button,node,card,group
     content.append(heading("鸿 胪 寺　 /　往来","盟书与密约","国库 "+s.factions[p].treasury+" 钱　生效中 "+active.length+" 项","diplomatic"),
       card("遣使议约",options("对方",others.map(k=>[k,name(k)]),partner,k=>partner=k),
         switches(Object.fromEntries(Object.entries(treaties).map(([k,v])=>[k,v[0]])),deal,"deal-",x=>deal=x),
-        desc(explain),...(involved?[options("城池",seats.map(c=>[c.key,label(c.key)+" · 驻 "+c.troops+" 人"]),key,x=>key=x)]:[]),
+        desc(explain),...(involved?[options("城池",seats.map(c=>[c.key,label(c.key)+" · 驻 "+countReport(s,c)+" 人"]),key,x=>key=x)]:[]),
         ...(deal==="league"?[options("共敌",[["","防御来敌"],...candidates.map(k=>[k,name(k)])],foe,x=>foe=x)]:[]),
         group(button(approval?"确认交出"+label(key)+"与守军":title+(fee?" · "+fee+" 钱":""),"pact-submit",()=>{
           if(deal==="cede"&&key&&!approval){approval=key;rerender();return;}

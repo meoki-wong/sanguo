@@ -19,7 +19,7 @@ export function commandDefence(world,state,events,dispatch,skipCorps) {
   for(const {city} of atRisk){
     const c=next.cities[city.key];
     const governor=next.officers[next.governors[c.region]?.officer];
-    const inside=governor?.faction===p && !governor.armyId && !governor.transferringTo && !governor.capturedBy && !governor.injuredDekads;
+    const inside=next.governors[c.region]?.charter!=="civil" && governor?.faction===p && !governor.armyId && !governor.transferringTo && !governor.capturedBy && !governor.injuredDekads;
     const corps=fronts.find(r=>r.cities.includes(c.key));
     const central=next.autoGovernance?.autoDefense;
     if(!(inside||corps||central)) continue;

@@ -5,7 +5,11 @@ import { recallColumn, columnsAgainst, defensiveFloor, findRelief, threatsTo, wi
 import {gatherBehindLine} from "./general-staff.js";
 import {supervise} from "./regency.js";
 import {settlePacts} from "./compacts.js";
-import {conductWar} from "./expeditions.js";
+import {enemyRuses,sighting} from "./signals.js";
+import {reap} from "./province.js";
+import {reign} from "./succession.js";
+import {validDynasty,openMonth,reserveOrder,watchCouncil} from "./dynasty.js";
+import {runFronts} from "./expeditions.js";
 import {settleFields,reduceGroups,equip} from "./seasons.js";
 import { commandDefence, warCabinet } from "./defence.js";
 import { runPrefectures } from "./prefectures.js";
@@ -1616,6 +1620,7 @@ function applyMonthlyGovernance(world, state, events, journal) {
   settlePopulation(world, state);
   settleFields(world,state,events);
   settlePacts(world,state,events);
+  if(state.council?.dynasty)reap(world,state,events);
   // 1. Update each city's recruitment, wall repair, reserve food & public order
   for (const city of Object.values(state.cities)) {
     const pol = CITY_POLICIES[city.policy || "balanced"] || CITY_POLICIES.balanced;
@@ -1748,7 +1753,7 @@ function planAiDekad(world, state, events) {
       staffRivalFront(world, state, fk, ownedCities, strategy?.base);
       const objective = state.cities[strategy?.target];
       const prepare = objective && ["balance","muster","march"].includes(strategy.kind);
-      const need = prepare ? clamp(Math.ceil(objective.troops * 1.65) + 580, 2100, 4650) : 1650;
+      const need = prepare ? clamp(Math.ceil(sighting(state,fk,objective).number * 1.65) + 580, 2100, 4650) : 1650;
       const fronts = new Set([strategy?.base,strategy?.support].filter(Boolean));
       const target = c => {
         if (prepare && fronts.has(c.key)) return need;
@@ -2011,6 +2016,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
   }
   const journal = {};
   next.turn += 1;
+  openMonth(next);
   next.edictCooldown = Math.max(0, (next.edictCooldown || 0) - 1);
   next.doctrineCooldown = Math.max(0, (next.doctrineCooldown || 0) - 1);
   // Auto-expire unclicked tactical/duel offers when player keeps advancing turns (zero blocking!)
@@ -2029,11 +2035,16 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
   if (!skipAi) {
     setCouncilRivals(next, rivalOrders, world);
     reviewStrategies(world, next, events);
+    enemyRuses(world,next,events);
     planAiDekad(world, next, events);
     planAiPhase2Dekad(world, next);
   }
   next=commandDefence(world,next,events,dispatchArmy,skipCorps);
-  if(!skipCorps)next=conductWar(world,next,events,dispatchArmy);
+  if(!skipCorps){
+    next=watchCouncil(world,next,events);
+    next=runFronts(world,next,events,dispatchArmy);
+    next=reserveOrder(world,next,events,dispatchArmy,fundCouncilWork);
+  }
   const personal=next.council?.mode==="direct";
   if (!skipCorps && !personal) {
     if (next.council?.policy) {
@@ -2432,6 +2443,7 @@ export function advanceDekad(world, state, { skipAi = false, skipCorps = false, 
 
   settleBattles(state, next);
   recordBorderChanges(next, state);
+  if(next.council?.dynasty&&next.turn%3===0)reign(world,next,events);
   registerCouncilTransfers(world, state, next, events);
   if(next.council?.mode==="full")for(const r of Object.values(next.council.transitions))if(!r.signed&&r.finished==null){
     r.signed=true;
@@ -2566,7 +2578,7 @@ export function deserializeStateV2(world, raw) {
     || ![lot.amount, lot.cap, lot.training, lot.remaining, lot.orderedAt].every(Number.isSafeInteger)
     || lot.amount < 1 || lot.amount > lot.cap || lot.training < 0 || lot.training > 100 || lot.remaining < 1 || lot.remaining > (lot.mode==="household"?4:lot.mode==="farm"?5:3)
     || lot.orderedAt < 0 || lot.orderedAt > parsed.turn))) throw new Error("存档的征募记录无效。");
-  if (!validateCouncil(parsed)) throw new Error("存档的全国预算、军报或战后治理资料无效。");
+  if (!validateCouncil(parsed)||!validDynasty(parsed)) throw new Error("存档的全国预算、军报或战后治理资料无效。");
   const restored = ensureV8State(ensurePhase2State(parsed));
   for (const ck of Object.keys(restored.cities || {})) {
     if (!restored.cities[ck].region) {

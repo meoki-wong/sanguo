@@ -16,6 +16,7 @@ export function settleBattles(before, next) {
       if (!fac) continue;
       const win = rep.winnerFaction === unit.faction;
       const losses = rep.losses?.[side] ?? rep.losses?.[win?"winner":"loser"] ?? 0;
+      if(next.council.dynasty)fac.wounded=(fac.wounded||0)+Math.floor(losses*.22);
       const aid = Math.ceil(losses / 95);
       const paid = Math.min(fac.treasury,aid);
       fac.treasury -= paid;

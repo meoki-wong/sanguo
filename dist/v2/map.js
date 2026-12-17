@@ -1,3 +1,4 @@
+import {sighting} from "./signals.js";
 import {hinterland} from "./terrain-details.js";
 import { landscape } from "./landscape.js";
 // 经略三国 2.0 — 九州高性能离屏缓存沙盘与 GPU 流畅演播引擎
@@ -771,7 +772,8 @@ export function createMapV2(world, stage, callbacks = {}) {
 
       const tSpec = TROOP_TYPES[city.troopType] || TROOP_TYPES.infantry;
       const trapIcon = city.trap && DEFENSE_TRAPS[city.trap.id] ? DEFENSE_TRAPS[city.trap.id].icon : "";
-      const kText = city.troops >= 1000 ? `${(city.troops / 1000).toFixed(1)}k` : String(city.troops);
+      const seen=sighting(state,state.player,city);
+      const kText=(seen.exact?"":"约")+(seen.number>=1000?(seen.number/1000).toFixed(1)+"k":String(seen.number));
       if (overlayMode === "troops" || selectedCity === c.key || besieged || camera.zoom >= 1.38) {
         pin.meta.textContent = (trapIcon ? "伏 " : "") + kText;
       } else {
@@ -899,12 +901,12 @@ export function createMapV2(world, stage, callbacks = {}) {
     }
 
     hinterland(ctx,state,cityPositions,z,fit.scale,seasonKey,overlayMode);
-    const march=state.council?.operation;
-    if(march){
+    const theatres=[state.council?.operation,...state.council?.wings||[]].filter(Boolean);
+    for(const [rank,march] of theatres.entries()){
       const target=cityPositions.get(march.city);
       const pixel=1/(z*fit.scale);
       ctx.save();
-      const stroke=march.paused?"#ded2af":"#ffdb81";
+      const stroke=march.paused?"#ded2af":["#ffdb81","#65d3dd","#e59883","#c7c2fa"][rank];
       for(const a of march.axes){
         if(state.cities[a].owner!==state.player)continue;
         const origin=cityPositions.get(a);
@@ -913,6 +915,12 @@ export function createMapV2(world, stage, callbacks = {}) {
       }
       ctx.translate(...target);
       ctx.scale(pixel,pixel);
+      if(theatres.length>1){
+        ctx.fillStyle="#162621";ctx.fillRect(-13,-43,26,17);
+        ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.strokeRect(-13,-43,26,17);
+        ctx.textAlign="center";ctx.fillStyle=stroke;ctx.font="bold 11px serif";
+        ctx.fillText(["主攻","二路","三路","四路"][rank],0,-30);
+      }
       for(const [color,width] of [["#46220b",5],[stroke,2]]){
         ctx.strokeStyle=color;ctx.lineWidth=width;
         for(let j=0;j<4;j++){

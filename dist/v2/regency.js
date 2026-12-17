@@ -1,3 +1,4 @@
+import {countReport} from "./signals.js";
 import { cityNameV2,clamp,hashStr } from "./constants.js";
 import { fundCouncilWork,issueCouncilPlan,recommendedMandates,report,chooseRecovery } from "./national-council.js";
 import { installAssignments } from "./assignments.js";
@@ -14,6 +15,11 @@ export function govern(world,state,mode){
     s=installAssignments(world,s);
   }
   s.council.mode=mode;
+  const d=s.council.dynasty;
+  if(d){
+    d.mode=mode==="direct"?"personal":mode==="limited"?"marshal":"sovereign";
+    if(mode==="direct")d.managed=false;
+  }
   return s;
 }
 export function character(s,o){
@@ -95,7 +101,7 @@ export function supervise(world,s,events) {
     if(s.turn%9===0){
       const a=character(s,o);
       if(a.ambition>a.honor && a.clout>=40&&o.loyalty<70)o.followers=Math.min(6,(o.followers||0)+1);
-      if(a.greed>=74&&a.trust<66&&f.treasury>40&&s.turn-(o.audited??-12)>=12){
+      if(s.governors[c.region]?.charter!=="clean"&&a.greed>=74&&a.trust<66&&f.treasury>40&&s.turn-(o.audited??-12)>=12){
         const amount=Math.min(6,2+Math.floor(a.clout/24));
         s.factions[p].treasury-=amount;
         o.diverted=(o.diverted||0)+amount;
@@ -162,7 +168,7 @@ export function petitions(world,s){
     },"people");
   const frontier=!d.operation&&frontTargets(world,s)[0];
   if(frontier)add("attack-"+frontier,"grand_general","大将军",frontier,"议取"+cityNameV2(world,frontier),
-    "敌城现有 "+s.cities[frontier].troops+" 守军。可先核对出师条件、进路和粮秣。","拟定军令",null,"campaign");
+    "敌城现有 "+countReport(s,s.cities[frontier])+" 守军。可先核对出师条件、进路和粮秣。","拟定军令",null,"campaign");
   return requests;
 }
 

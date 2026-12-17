@@ -1,3 +1,4 @@
+import {doctrines} from "./dynasty.js";
 import { chapter } from "./chapters.js";
 import { campaignRoutes, councilPresets, mandates } from "./national-council.js";
 import { cityNameV2, eraByYearV2, factionNameV2, formatCalendar } from "./constants.js";
@@ -50,7 +51,7 @@ export function renderCommand(body, world, state, actions) {
   const economy = estimateFactionEconomy(state, state.player);
   const [title, note, caption, action] = nextDecision(state, actions.incoming);
   const assigned = Object.keys(mandates).filter(k => state.autoGovernance?.[k]);
-  const current = data.policy ? councilPresets[data.policy.objective].label : "尚未颁策";
+  const current = data.dynasty?.managed?doctrines[data.dynasty.aim][0]:data.policy ? councilPresets[data.policy.objective].label : "尚未颁策";
   const lastOrder = state.events.findLast(item => item.kind === "cabinet-work");
   const last = lastOrder && state.turn - lastOrder.turn < 3 ? lastOrder
     : data.receipts.at(-1);
@@ -82,7 +83,7 @@ export function renderCommand(body, world, state, actions) {
     node("p", "", note), button("v2-btn primary", caption + "    ›", () => actions.open(action)));
   const rule = node("section", "cmd-rule");
   const label = node("div", "cmd-title");
-  label.append(node("h3", "", current), button("cmd-switch", "预算与委任  ›", () => actions.open("policy")));
+  label.append(node("h3", "", current), button("cmd-switch", data.dynasty?"中书大政  ›":"预算与委任  ›", () => actions.open(data.dynasty?"dynasty":"policy")));
   const economyRow = node("div", "cmd-economy");
   for (const [desc, n] of [["月净钱", economy.netTreasury], ["月净粮", economy.netGrain], ["治安", economy.avgOrder]]) {
     const num = node("b", n < 0 ? "loss" : "", desc === "治安" ? String(n) : signed(n));

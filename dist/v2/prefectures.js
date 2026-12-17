@@ -1,3 +1,4 @@
+import {sighting} from "./signals.js";
 import {serviceTypes} from "./seasons.js";
 import { availableOfficersInCity, cityByKey, cityNameV2, isHostileV2 } from "./constants.js";
 import { previewCityRecruit, applyCityRecruitment } from "./delegation.js";
@@ -31,8 +32,11 @@ export function defenseNeed(world,state,c,directive) {
   const hostile = cityByKey(world,c.key).links.map(k=>state.cities[k]).filter(n=>isHostileV2(state,c.owner,n.owner));
   const incoming = state.armies.filter(a=>a.targetCity===c.key && a.stance==="attack" && isHostileV2(state,c.owner,a.faction))
     .reduce((n,a)=>n+a.troops,0);
-  const enemy = Math.max(0,...hostile.map(n=>n.troops));
-  const goal = Math.min(3400,Math.round(Math.max(incoming, enemy*.58, hostile.length ? 1550 : 850))
+  const enemy = Math.max(0,...hostile.map(n=>sighting(state,c.owner,n).number));
+  const d=state.council?.dynasty,f=state.factions[c.owner];
+  const ready=d?.managed&&f.treasury>=(state.council.policy?.retainCoins||0)+55&&f.grain>=100&&f.fatigue<36;
+  const danger=ready?Math.min(3000,Math.max(1900,enemy*.86)+(hostile.length>1?300:0)+(d.aim==="hold"?300:0)):1550;
+  const goal = Math.min(3400,Math.round(Math.max(incoming, enemy*.58, hostile.length ? danger : 850))
     + (directive==="recruit" ? 800 : directive==="develop" ? -180 : 0));
   return { goal, priority: (incoming ? 10000 : 0) + (hostile.length ? 900 : 0) + goal - c.troops };
 }
@@ -129,9 +133,9 @@ export function runPrefectures(world, state, events) {
   const candidates = [];
   for (const c of towns) {
     const office = recruitmentOffice(state,c);
-    if (!office) continue;
+    if (!office||["civil","build"].includes(office.governor?.charter)) continue;
     const need = defenseNeed(world,state,c,office.directive);
-    const op=data.operation;
+    const op=[data.operation,...data.wings||[]].find(w=>w?.phase==='备战'&&w.axes.includes(c.key));
     if(op?.phase==="备战"&&op.axes.includes(c.key)) {
       need.goal=Math.max(need.goal,Math.ceil(state.cities[op.city].troops*1.7+650));
       need.priority+=5000;
@@ -159,10 +163,12 @@ export function runPrefectures(world, state, events) {
   for (const {seats,gov,name} of regions) {
     const floor = gov.budgetReserve ?? 60;
     const build = () => {
+      if(["defend","clean"].includes(gov.charter))return;
       const tracks = gov.directive==="recruit" ? ["workshop","farm","academy","market"] : ["farm","market","academy","workshop"];
+      const preferred={fields:"farm",commerce:"market",scholars:"academy"}[data.dynasty?.aim];
       const works = seats.filter(c=>!state.sieges[c.key] && !c.construction && !c.recruitment).map(c=>{
         const id = c.publicOrder < 58 && c.buildings.academy<5 ? "academy" :
-          tracks.slice().sort((a,b)=>c.buildings[a]-c.buildings[b])[0];
+          preferred&&c.buildings[preferred]<4?preferred:tracks.slice().sort((a,b)=>c.buildings[a]-c.buildings[b])[0];
         const lv = c.buildings[id]+1;
         return {c,id,lv,cost:buildingUpgradeCost(state,player,id,lv)};
       }).filter(x=>x.lv<=5).sort((a,b)=>a.cost-b.cost)[0];
@@ -178,6 +184,7 @@ export function runPrefectures(world, state, events) {
       },true);
     };
     const train = () => {
+      if (["civil","build","clean"].includes(gov.charter))return;
       const c = seats.filter(c=>!state.sieges[c.key] && c.troops>=200 && c.training<(gov.directive==="recruit"?80:65)
         && state.turn-(c.lastDrillTurn??-3)>=3).sort((a,b)=>a.training-b.training)[0];
       if (!c) return;

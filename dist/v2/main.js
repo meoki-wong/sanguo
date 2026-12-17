@@ -233,10 +233,10 @@ async function boot() {
         const notices = await stepOneDekad();
         if (state.turn===start) return;
         const urgent = notices.find(e=>e.faction===state.player && ["council-invasion","council-city-lost",
-          "council-secession","civil-warning","council-discontent","court-warning","council-aid-default"].includes(e.kind));
+          "council-secession","civil-warning","council-discontent","court-warning","council-aid-default","ultimatum","succession","dynasty","arrears"].includes(e.kind));
         if (urgent || state.pendingTacticalBattle) { ui.showTicker(urgent?.text || "战机已现，可亲临督战。"); return; }
       }
-      if (state.outcome==="ongoing" && !document.querySelector("dialog[open]")) councilDesk.open("people");
+      if (state.outcome==="ongoing" && !document.querySelector("dialog[open]")) councilDesk.open(state.council?.dynasty?"dynasty":"people");
     },
     pause: stopFlow,
     locate: (key) => { if (key) ui.selectCity(key, { expandMobile: true, focusMap: true }); },
@@ -297,7 +297,7 @@ async function boot() {
           e.kind === "capture"
           && e.participants?.includes(state.player)
           && e.faction !== state.player
-        )) ?? evs.find(({ kind }) => ["civil-warning", "council-discontent", "council-secession", "council-aid-default", "council-provisions-held","court-warning","court-defection","council-secured","campaign-finish"].includes(kind));
+        )) ?? evs.find(({ kind }) => ["civil-warning", "council-discontent", "council-secession", "council-aid-default", "council-provisions-held","court-warning","court-defection","council-secured","campaign-finish","ultimatum","succession","dynasty","arrears"].includes(kind));
       }
       if (hotEv) {
         stopFlow(`⚠️ 紧急军情：${hotEv.text}`);

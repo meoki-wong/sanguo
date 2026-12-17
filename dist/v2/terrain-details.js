@@ -77,3 +77,91 @@ export function rampart(ctx,x,H,ratio,t,side){
   }
   ctx.restore();
 }
+
+// Each standard is planted behind its formation. Cloth is sampled along the mast,
+// with the free end lagging behind the wind. Dust and wakes follow the troop type.
+export function unitDetail(ctx,x,y,size,unit,kind,t,remaining){
+  const dir=unit.side==="player"?-1:1;
+  ctx.save();
+  ctx.translate(x,y);ctx.scale(dir*size/60,size/60);
+  if(kind==="navy"){
+    ctx.strokeStyle="rgba(212,239,225,.49)";
+    for(let i=0;i<4;i++){
+      const f=(t*1.2+i/4)%1;
+      ctx.globalAlpha=1-f;
+      ctx.beginPath();ctx.moveTo(4+f*28,4);ctx.lineTo(28+f*30,-1-f*10);ctx.stroke();
+    }
+  }else{
+    for(let i=0;i<8;i++){
+      const f=(t*(kind==="cavalry"?1.23:.67)+i*.125+unit.lane*.31)%1;
+      ctx.globalAlpha=.23*(1-f)*remaining;
+      ctx.fillStyle="#dcc49a";
+      ctx.beginPath();ctx.ellipse(8+f*34,4-15*f+i%3*3,3+f*10,3+f*5,-.2,0,Math.PI*2);ctx.fill();
+    }
+  }
+  ctx.globalAlpha=1;
+  if(unit.lane===2||unit.elite&&unit.lane===0){
+    ctx.translate(12,-8);
+    ctx.strokeStyle="#342519";ctx.lineWidth=1.8;
+    ctx.beginPath();ctx.moveTo(0,5);ctx.lineTo(0,-58);ctx.stroke();
+    ctx.fillStyle="#f5d296";ctx.fillRect(-1.6,-60,3.2,4);
+    const edge=(i,low)=>-55+low+(Math.sin(i*.35-t*5)+Math.cos(i*.16-t*2))*i*.09;
+    for(let i=0;i<26;i++){
+      ctx.fillStyle=unit.color||"#8a4728";
+      ctx.fillRect(i,edge(i,0),1.3,15);
+      ctx.fillStyle="rgba(14,11,8,"+(.19+.17*Math.sin(i*.35-t*5))+")";
+      ctx.fillRect(i,edge(i,0),1.3,15);
+      ctx.fillStyle="#ecd399";
+      ctx.fillRect(i,edge(i,1),1.1,.8);ctx.fillRect(i,edge(i,14),1.1,.8);
+    }
+    ctx.translate(8,-47);ctx.rotate(Math.PI/4);ctx.fillRect(-3,-3,6,6);
+  }
+  ctx.restore();
+}
+
+export function riverFleet(ctx,x,y,left,size,clock){
+  ctx.save();
+  ctx.translate(x,y);ctx.scale((left?-1:1)*size/42,size/42);
+  ctx.strokeStyle="#fff7d4aa";ctx.lineWidth=1.25;
+  for(let i=0;i<3;i++){
+    const p=(clock*.6+i/3)%1;
+    ctx.globalAlpha=1-p;
+    ctx.beginPath();ctx.moveTo(-5-p*16,-4-p*3);ctx.lineTo(-27-p*10,3+p*3);ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+  const poly=(fill,a)=>{ctx.fillStyle=fill;ctx.beginPath();a.forEach(([u,v])=>ctx.lineTo(u,v));ctx.closePath();ctx.fill();};
+  poly("#392a20",[[-20,-9],[13,-7],[22,-13],[16,-2],[-11,0]]);
+  poly("#977047",[[-17,-8],[16,-8],[13,-5],[-13,-4]]);
+  ctx.fillStyle="#503324";ctx.fillRect(-3,-32,1.6,25);
+  poly("#e9cf92",[[-1,-30],[10,-24],[13,-13],[-1,-10]]);
+  poly("#bd9d65",[[-4,-25],[-12,-19],[-15,-11],[-4,-11]]);
+  poly("#95301e",[[-3,-33],[-16,-32+Math.sin(clock*4)],[-3,-28]]);
+  ctx.restore();
+}
+
+export function siegeEngine(ctx,size,t){
+  ctx.save();
+  ctx.scale(size/64,size/64);
+  const beam=(x,y,a,b,w)=>{
+    for(const [width,fill] of [[w+2,"#201a12"],[w,"#977148"],[w/3,"#d7ac76"]]){
+      ctx.strokeStyle=fill;ctx.lineWidth=width;
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.stroke();
+    }
+  };
+  for(const x of [-18,15]){
+    ctx.fillStyle="#30231a";ctx.beginPath();ctx.arc(x,-4,7,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle="#b7996a";ctx.lineWidth=1.5;ctx.stroke();
+    for(let i=0;i<4;i++){
+      const a=i*Math.PI*.5;
+      beam(x,-4,x+5*Math.cos(a),-4+5*Math.sin(a),.6);
+    }
+  }
+  beam(-26,-10,23,-10,5);beam(-18,-10,-5,-31,3);beam(11,-10,-5,-31,3);
+  ctx.translate(-5,-31);
+  const phase=(t*.65)%1;
+  ctx.rotate(.55+1.3*Math.min(1,phase*6)*(1-phase));
+  beam(-30,0,12,0,3);
+  ctx.fillStyle="#463529";ctx.fillRect(9,-4,9,8);
+  ctx.beginPath();ctx.arc(-30,0,4,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}

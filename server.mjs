@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import archive from "./api/archive.js";
 import { createServer } from "node:http";
 import { extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,6 +157,22 @@ const server = createServer(async (request, response) => {
     if (pathname.startsWith("/api/")) {
       if (!localCaller(request)) {
         json(response, 403, { error: "仅限本地游戏页面访问。" });
+        return;
+      }
+      if(pathname==="/api/archive"&&["GET","PUT"].includes(request.method)){
+        const init={method:request.method,headers:request.headers};
+        if(request.method==="PUT"){
+          const chunks=[];
+          let n=0;
+          for await(const chunk of request){
+            n+=chunk.length;
+            if(n>2500000){json(response,413,{error:"size"});return;}
+            chunks.push(chunk);
+          }
+          init.body=Buffer.concat(chunks);
+        }
+        const out=await archive.fetch(new Request("http://"+request.headers.host+pathname,init));
+        json(response,out.status,await out.json());
         return;
       }
       if (pathname === "/api/ai" && request.method === "GET") {

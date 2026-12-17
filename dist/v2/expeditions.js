@@ -1,3 +1,4 @@
+import {sighting} from "./signals.js";
 import { cityByKey,cityNameV2,availableOfficersInCity,isHostileV2,activeTreaty,forecastDispatch,expeditionGarrison } from "./constants.js";
 import { assessExpedition } from "./expedition.js";
 import { columnsAgainst, lineReserve, defensiveFloor, recallColumn, threatsTo } from "./general-staff.js";
@@ -20,7 +21,7 @@ export function frontTargets(world,s) {
     const c=s.cities[key];
     if(isHostileV2(s,s.player,c.owner))seen.add(key);
   }
-  return [...seen].sort((a,b)=>s.cities[a].troops-s.cities[b].troops);
+  return [...seen].sort((a,b)=>sighting(s,s.player,s.cities[a]).number-sighting(s,s.player,s.cities[b]).number);
 }
 
 // Preview and execution share the same formation, garrison floor, commanders and provisions.
@@ -58,7 +59,7 @@ export function warPlan(world,s,key,style="concert",turn=s.turn+1){
     (style==="cautious"&&checks[0].advantage<1.42?"稳进需形成更大优势":
     room&&room.columns<lines.length?"调度支数不足":(room?.grain??f.grain)<grain?"可拨军粮不足":"");
   return {options,lines,grain,total,stop,secondary:secondary?.key,eta:Math.max(0,...lines.map(l=>l.eta)),enemy:t.owner,
-    goal:Math.round(t.troops*(style==="cautious"?1.95:1.6)+600)};
+    goal:Math.round(sighting(s,s.player,t).number*(style==="cautious"?1.95:1.6)+600)};
 }
 
 export function authorizeWar(world,s,key,style,scope="city"){
@@ -67,7 +68,7 @@ export function authorizeWar(world,s,key,style,scope="city"){
   if(!["city","realm"].includes(scope))throw Error("战役目标无效。");
   const plan=warPlan(world,s,key,style);
   const next=structuredClone(s);
-  const op=next.council.operation={id:"march-"+s.turn+"-"+s.nextArmySeq,city:key,first:key,style,scope,enemy:plan.enemy,
+  const op=next.council.operation={id:"march-"+s.turn+"-"+s.nextArmySeq+"-"+key,opening:troopsAt(s,s.player).map(c=>c.key),city:key,first:key,style,scope,enemy:plan.enemy,
     phase:"备战",start:s.turn,grain:0,mobilized:0,captured:[],log:[],axes:[]};
   note(next,op,"奉诏经略"+cityNameV2(world,key)+"，"+postures[style]+"。"+(plan.stop||"各部可以出发。"));
   return next;
@@ -78,6 +79,9 @@ export function closeWar(world,s,reason="撤军",events=null){
   for(const a of field(s,op))if(["attack","besiege","reinforce"].includes(a.stance))recallColumn(world,s,a,events||[],reason);
   op.phase=reason;
   op.end=s.turn;
+  const now=troopsAt(s,s.player).map(c=>c.key);
+  op.lost=(op.opening||[]).filter(k=>!now.includes(k));
+  op.net=now.length-(op.opening?.length??now.length);
   note(s,op,reason+" · 调动 "+op.mobilized+" 人次，出动耗粮 "+op.grain+" 石",events);
   s.council.wars=[op,...(s.council.wars||[])].slice(0,5);
   delete s.council.operation;
@@ -112,7 +116,7 @@ export function conductWar(world,s,events,dispatch){
     }
     const remaining=troopsAt(s,op.enemy);
     if(op.scope==="city"||!remaining.length)return closeWar(world,s,"功成",events);
-    const next=frontTargets(world,s).find(k=>s.cities[k].owner===op.enemy);
+    const next=frontTargets(world,s).find(k=>s.cities[k].owner===op.enemy&&!s.council.wings?.some(w=>w.city===k));
     if(!next)return closeWar(world,s,"战线不再相接",events);
     op.city=next;
     op.attempts=0;
@@ -189,4 +193,50 @@ export function conductWar(world,s,events,dispatch){
     }
   },{dispatch:true});
   return result;
+}
+
+// Keep the original operation as the lead theatre for legacy saves and callers.
+// Every front spends from the same ledger and sees what earlier orders mobilized.
+export const fronts=s=>[s.council?.operation,...s.council?.wings||[]].filter(Boolean);
+function arrange(s,list) {
+  if(list.length)s.council.operation=list[0];
+  else delete s.council.operation;
+  s.council.wings=list.slice(1);
+  return s;
+}
+export function commissionFront(world,s,key,style,scope="city"){
+  const list=fronts(s);
+  if(list.length>=4)throw Error("四个战区均已受命，请先结束一处。");
+  if(list.some(o=>o.city===key||o.enemy===s.cities[key]?.owner&&(scope==="realm"||o.scope==="realm")))throw Error("进取方向与现有军令重复。");
+  if(!list.length)return authorizeWar(world,s,key,style,scope);
+  const n=arrange(structuredClone(s),[]);
+  const next=authorizeWar(world,n,key,style,scope);
+  return arrange(next,[...structuredClone(list),next.council.operation]);
+}
+export function commandFront(world,s,id,action){
+  const n=structuredClone(s),list=fronts(n);
+  const i=list.findIndex(o=>o.id===id);
+  if(i<0)throw Error("军令已结案。");
+  const [current]=list.splice(i,1);
+  arrange(n,[current,...list]);
+  if(action==="lead")return n;
+  const changed=changeWar(n,action,world);
+  const all=changed.council.wings||[];
+  if(changed.council.operation)all.splice(i,0,changed.council.operation);
+  return arrange(changed,all);
+}
+export function runFronts(world,s,events,dispatch){
+  const queue=fronts(s).map(o=>o.id);
+  if(queue.length<2)return conductWar(world,s,events,dispatch);
+  for(const id of queue){
+    const list=fronts(s);
+    const i=list.findIndex(o=>o.id===id);
+    const [head]=list.splice(i,1);
+    arrange(s,[head,...list]);
+    s=conductWar(world,s,events,dispatch);
+    const others=s.council.wings;
+    if(s.council.operation)others.splice(i,0,s.council.operation);
+    arrange(s,others);
+  }
+  return s;
 }

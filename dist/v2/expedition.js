@@ -1,3 +1,4 @@
+import {sighting} from "./signals.js";
 import {
   MIN_DISPATCH_TROOPS, TROOP_TYPES, clamp, edgeKey, expeditionGarrison, forecastDispatch, isHostileV2,
 } from "./constants.js";
@@ -47,7 +48,7 @@ export function assessExpedition(world, state, { from, to, troops, troopType, of
   const raised = (troops * trainingTierFor(city.training).mult * backing
     * (.72 + (city.morale ?? 70) * .0035) * forecast.counter.mult * approach
     * Math.max(.68, 1 - blockedRoads * .12) + support) * initiative;
-  const defense = Math.max(260, target.troops * trainingTierFor(target.training).mult
+  const defense = Math.max(260, sighting(state,city.owner,target).number * trainingTierFor(target.training).mult
     * (1 + wall * .30 / siegeSkill) * (.70 + (target.morale ?? 70) * .004) + relief);
   const advantage = raised / defense;
   if (advantage < 1.12) {

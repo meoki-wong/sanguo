@@ -68,6 +68,7 @@ export function issueCouncilPlan(state, objective, overrides = {}, authorization
   if (!validPlan(policy)) throw new Error("请核对月度钱粮额度、民政份额和储备线。");
   const next = structuredClone(state);
   next.council.policy = policy;
+  if(next.council.dynasty)next.council.dynasty.managed=false;
   if (typeof authorization?.autoRecruit === "boolean") next.council.officialLevy = authorization.autoRecruit;
   // A budget change alone never grants the cabinet new powers.
   if (authorization) {
@@ -97,14 +98,28 @@ export function orderedFronts(state) {
     || String(a.id).localeCompare(String(b.id)));
 }
 
-export function councilBalance(state, policy = councilPlan(state), turn = state.turn) {
+// Commitments consume room, never stock, until the actual month-end transfer.
+export function commitments(state,turn=state.turn) {
+  const due={coins:0,grain:0,towns:[]};
+  for(const [id,r] of Object.entries(state.council?.transitions||{})){
+    if(!r.signed||r.finished!=null||!own(state,id)||r.paidAt!=null&&monthAt(r.paidAt)===monthAt(turn))continue;
+    const charge=recoveryPolicies[r.policy];
+    due.coins+=charge.coins;
+    due.grain+=charge.grain;
+    due.towns.push(id);
+  }
+  return due;
+}
+
+export function councilBalance(state, policy = councilPlan(state), turn = state.turn, redeem=false) {
   if (!policy) return null;
   const stock = state.factions[state.player];
   const month = state.council.month?.index === monthAt(turn) ? state.council.month : null;
+  const hold=redeem?{coins:0,grain:0}:commitments(state,turn);
   return {
-    coins: Math.max(0, Math.min(policy.coins - (month?.coins ?? 0), stock.treasury - policy.retainCoins)),
-    grain: Math.max(0, Math.min(policy.grain - (month?.grain ?? 0), stock.grain - policy.retainGrain)),
-    civil: Math.max(0, policy.civil - (month?.civil ?? 0)),
+    coins: Math.max(0, Math.min(policy.coins - (month?.coins ?? 0), stock.treasury - policy.retainCoins)-hold.coins),
+    grain: Math.max(0, Math.min(policy.grain - (month?.grain ?? 0), stock.grain - policy.retainGrain)-hold.grain),
+    civil: Math.max(0, policy.civil - (month?.civil ?? 0)-hold.coins),
     recruits: Math.max(0, policy.recruits - (month?.recruits ?? 0)),
     columns: Math.max(0, policy.columns - (month?.columns ?? 0)),
   };
@@ -128,9 +143,11 @@ export function fundCouncilWork(state, tag, work, { civil = false, coins = Infin
   const monthIndex = monthAt(state.turn);
   const data = state.council;
   if (data.month?.index !== monthIndex) data.month = { index: monthIndex, coins: 0, grain: 0, civil: 0, recruits: 0, columns: 0, lines: {} };
-  const room = councilBalance(state);
+  const room = councilBalance(state,policy,state.turn,tag==='recovery');
   const account = state.factions[state.player];
-  const visibleCoins = Math.min(coins, room.coins, civil ? room.civil : Infinity);
+  const priority=data.dynasty?.managed&&data.dynasty.aim==="scholars"&&["governors","regionalDrill","drill","levies"].includes(tag)
+    ?Math.max(0,Math.min(24,data.dynasty.hiring)-(data.month.lines.court?.coins||0)):0;
+  const visibleCoins = Math.min(coins, Math.max(0,room.coins-priority), civil ? Math.max(0,room.civil-priority) : Infinity);
   const visibleGrain = Math.min(grain, room.grain);
   const heldCoins = account.treasury - visibleCoins;
   const heldGrain = account.grain - visibleGrain;
@@ -361,7 +378,7 @@ export function secede(world, state, city, events, cause = "occupation") {
   const yours = former === state.player;
   const key = "local-" + city;
   if (former === key) return;
-  const name = cityNameV2(world, city) + (cause === "minister" ? "军府" : "义军");
+  const name = cityNameV2(world, city) + (cause === "minister" ? "军府" : cause==="mutiny"?"哗变军":"义军");
   const local = state.factions[key] ??= { key, name, trait: "地方自治", treasury: 0, grain: 0, morale: 62 };
   const old = state.factions[former];
   const treasury = Math.min(10, old.treasury);
@@ -417,7 +434,7 @@ export function secede(world, state, city, events, cause = "occupation") {
   }
   state.council.factions[key] = { city, at: state.turn, cause, former };
   delete state.council.transitions[city];
-  const text = name + (cause === "popular" ? "因民怨积重起兵" : cause === "minister" ? "因主官离心自立" : "因接管失信起兵")
+  const text = name + (cause==="mutiny"?"因连月欠饷哗变":cause === "popular" ? "因民怨积重起兵" : cause === "minister" ? "因主官离心自立" : "因接管失信起兵")
     + "，" + chief.name + "统领当地 " + place.troops + " 名守军。";
   if (yours) report(state, events, "council-secession", city, text, true);
   else events.push({turn:state.turn, faction:key, city, kind:"revolt", text});
@@ -425,19 +442,21 @@ export function secede(world, state, city, events, cause = "occupation") {
 
 export function settleCouncilAdministration(world, state, events) {
   if (!state.council || state.turn % 3) return state;
-  let civil = councilBalance(state)?.civil ?? Infinity;
+  let civil = councilBalance(state,councilPlan(state),state.turn,true)?.civil ?? Infinity;
   const breaks = [];
   fundCouncilWork(state, "recovery", () => {
     const transitions = Object.entries(state.council.transitions).sort((a, b) => b[1].pressure - a[1].pressure);
     const ministry = state.factions[state.player];
     for (const [key, row] of transitions) {
-      if (row.finished !== null || !own(state, key)) continue;
+      if (row.finished !== null || !own(state, key) || row.paidAt===state.turn) continue;
       const city = state.cities[key];
       const terms = recoveryPolicies[row.policy];
       const canWork = row.signed && !state.sieges[key] && city.troops >= terms.minimum && civil >= terms.coins
         && ministry.treasury >= terms.coins && ministry.grain >= terms.grain;
       if (canWork && paid(state, terms.coins, terms.grain)) {
         civil -= terms.coins;
+        row.paidAt=state.turn;
+        delete row.blocked;
         city.publicOrder = clamp(city.publicOrder + terms.order, 0, 100);
         city.foodReserve = clamp(city.foodReserve + Math.max(terms.local, terms.grain - 1), 0, 100);
         row.pressure = Math.max(0, row.pressure - (row.policy === "direct" ? 5 : 12));
@@ -446,10 +465,12 @@ export function settleCouncilAdministration(world, state, events) {
           report(state, events, "council-integrated", key, cityNameV2(world, key) + "履行完接管协议，当地税粮恢复常额。");
         }
       } else {
+        row.blocked=!row.signed?"尚未签署":state.sieges[key]?"城池被围":city.troops<terms.minimum?"缺驻军 "+(terms.minimum-city.troops)+" 人":
+          civil<terms.coins?"民政月额不足":ministry.treasury<terms.coins?"可用钱不足":"可用粮不足";
         row.pressure = Math.min(100, row.pressure + (city.publicOrder < 52 ? 19 : 11));
         if (row.pressure >= 52 && row.warned === null) {
           row.warned = state.turn;
-          report(state, events, "council-discontent", key, cityNameV2(world, key) + "接管承诺未落实，再拖延可能拒缴或起兵。", true);
+          report(state, events, "council-discontent", key, cityNameV2(world, key) + "接管受阻，"+row.blocked+"。再拖延可能拒缴或起兵。", true);
         }
         if (row.pressure >= 92 && state.turn - row.warned >= 6 && !state.sieges[key]) breaks.push(key);
       }
@@ -594,11 +615,13 @@ export function validateCouncil(state) {
   if(Object.values(state.governors||{}).some(g=>!plain(g)||g.spendingCap!=null&&!integer(g.spendingCap,0,999)))return false;
   if (row.mode!=null&&!["direct","limited","full"].includes(row.mode)
     || row.service!=null&&!["regular","levy","farm","household"].includes(row.service))return false;
-  const validWar=o=>plain(o)&&city(o.city)&&city(o.first)&&faction(o.enemy)&&date(o.start)&&
+  const validWar=o=>plain(o)&&typeof o.id==='string'&&[o.opening,o.lost].every(a=>a==null||Array.isArray(a)&&a.length<=44&&a.every(city))&&city(o.city)&&city(o.first)&&faction(o.enemy)&&date(o.start)&&
     ["cautious","concert","raid"].includes(o.style)&&["city","realm"].includes(o.scope)
     && Array.isArray(o.axes)&&o.axes.length<=2&&o.axes.every(city)&&Array.isArray(o.captured)&&o.captured.every(city)
     && integer(o.grain,0,1e9)&&integer(o.mobilized,0,1e9)&&typeof o.phase==="string"
     && Array.isArray(o.log)&&o.log.length<=12&&o.log.every(e=>plain(e)&&date(e.turn)&&typeof e.text==="string");
+  if(row.wings!=null&&(!Array.isArray(row.wings)||row.wings.length>3||!row.wings.every(validWar)||
+    (row.wings.length&&!row.operation)||new Set([row.operation,...row.wings].filter(Boolean).map(o=>o.city)).size!==row.wings.length+Number(!!row.operation)))return false;
   if(row.annal!=null&&(!plain(row.annal)||!date(row.annal.turn)||!city(row.annal.city)||typeof row.annal.name!=="string"||typeof row.annal.choice!=="string"))return false;
   if(row.operation!=null&&!validWar(row.operation)||row.wars!=null&&(!Array.isArray(row.wars)||row.wars.length>5||!row.wars.every(validWar)))return false;
   if(row.compacts!=null&&(!Array.isArray(row.compacts)||row.compacts.some(r=>!plain(r)||!faction(r.other)
@@ -622,7 +645,7 @@ export function validateCouncil(state) {
     && Object.entries(row.stores).every(([key, stock]) => city(key) && integer(stock, 0, 30))
     && Object.entries(row.transitions).every(([key, work]) => city(key) && plain(work) && has(recoveryPolicies, work.policy)
       && date(work.at) && faction(work.from) && integer(work.progress, 0, 4) && integer(work.pressure, 0, 100)
-      && clearOrDate(work.warned) && clearOrDate(work.finished) && typeof work.signed === "boolean")
+      && (work.paidAt==null||date(work.paidAt)) && clearOrDate(work.warned) && clearOrDate(work.finished) && typeof work.signed === "boolean")
     && Object.entries(row.rivals).every(([key, aim]) => faction(key) && plain(aim) && has(rivalObjectives, aim.choice)
       && integer(aim.through, row.opened, state.turn + 3) && ["model", "rules", "fallback"].includes(aim.source))
     && Object.entries(row.factions).every(([key, entry]) => faction(key) && plain(entry) && city(entry.city) && date(entry.at))

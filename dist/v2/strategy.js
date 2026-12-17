@@ -1,3 +1,4 @@
+import {sighting,theatreScore} from "./signals.js";
 import { threatsTo, targetValue } from "./general-staff.js";
 import { canAid, payAid } from "./unrest.js";
 import { activeTreaty, cityByKey, clamp, isHostileV2 } from "./constants.js";
@@ -91,7 +92,8 @@ export function reviewStrategies(world, state, events) {
       for (const key of cityByKey(world, base.key).links) {
         const target = state.cities[key];
         if (!target || !isHostileV2(state,fk,target.owner)) continue;
-        const score = theatreBias(fk,target)+targetValue(world,state,base,target) + base.troops - target.troops - target.wall * .6 - trust(state,fk,target.owner) * 20
+        const seen=sighting(state,fk,target);
+        const score = theatreBias(fk,target)+theatreScore(world,state,fk,target)+targetValue(world,state,base,target) + base.troops - seen.number - target.wall * .6 - trust(state,fk,target.owner) * 20
           + (objective?.until>=state.turn&&objective.enemy===target.owner?3800:0)
           + (strength[target.owner]===1?1300:0) + Math.min(900,(state.factions[target.owner]?.fatigue||0)*15)
           + (enemy && target.owner === leader ? 1300 : 0) + (retain && last.target === key ? 1800 : 0)
@@ -100,7 +102,7 @@ export function reviewStrategies(world, state, events) {
       }
     }
     const best = opportunities.sort((a,b) => b.score - a.score)[0];
-    const needsMen = best && best.base.troops < 1.6 * best.target.troops + 650;
+    const needsMen = best && best.base.troops < 1.6 * sighting(state,fk,best.target).number + 650;
     const kind = siege ? "relieve" : recover ? "recover" : !best ? "trade" : enemy && best.target.owner === leader
       ? "balance" : needsMen ? "muster" : "march";
     const reason = siege ? (danger.siege ? "辖城被围" : "敌军逼近，预计缺 "+danger.shortage+" 人") : short ? "粮道被截" : tired ? (fac.regroup ? "失地整军" : "久战民疲")

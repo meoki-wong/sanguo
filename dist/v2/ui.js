@@ -1,3 +1,5 @@
+import {countReport} from "./signals.js";
+import {attachAccount} from "./archive-client.js";
 import {attachVault} from "./cloud-save.js";
 import { threeMonthCost } from "./aftermath.js";
 import { population, productivity } from "./households.js";
@@ -692,7 +694,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
     const regGovInfo = isOwn ? computeRegionalGovernorBonus(state, { ...city, region: regName }) : null;
 
     if (handleSummary) {
-      handleSummary.textContent = `${cMeta.name}（${ownerName}）· ${spec.icon}${city.troops.toLocaleString()} · 城防${wallPct}%`;
+      handleSummary.textContent = `${cMeta.name}（${ownerName}）· ${spec.icon}${countReport(state,city)} · 城防${wallPct}%`;
     }
 
     let html = `
@@ -718,7 +720,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
         <div class="v2-stat-grid">
           <div class="v2-stat-box">
             <small>驻军与主力兵种</small>
-            <strong>${spec.icon} ${esc(spec.name)} · ${city.troops.toLocaleString()}</strong>
+            <strong>${spec.icon} ${esc(spec.name)} · ${countReport(state,city)}</strong>
           </div>
           <div class="v2-stat-box">
             <small>训练老兵度 / 士气</small>
@@ -1598,7 +1600,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       selectedCity = Object.values(state.cities).find((c) => c.owner === state.player)?.key || world.cities[0].key;
     }
     const city = state.cities[selectedCity];
-    subject.textContent = cityNameV2(world, selectedCity) + " · " + factionNameV2(world, state, city.owner) + " · " + city.troops.toLocaleString() + " 兵";
+    subject.textContent = cityNameV2(world, selectedCity) + " · " + factionNameV2(world, state, city.owner) + " · " + countReport(state,city) + " 兵";
     renderCityInspector(state, selectedCity);
     const recent = state.battleReports?.find(r=>r.locationKey===selectedCity);
     if (recent) {
@@ -2062,7 +2064,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
                       <span class="v2-badge" style="color:#d6b8ff">渗透 ${sp.infiltration}%</span>
                     </div>
                     <div class="v2-bar wall"><i style="width:${sp.infiltration}%;background:linear-gradient(90deg,#8d6ce0,#d6a8ff)"></i></div>
-                    <div class="v2-muted" style="font-size:0.72rem">守军 ${c?.troops?.toLocaleString() || 0} · 城防 ${c?.wall || 0}/${c?.wallMax || 0} · 余粮 ${c?.foodReserve || 0}%</div>
+                    <div class="v2-muted" style="font-size:0.72rem">守军 ${c?countReport(state,c):0} · 城防 ${c?.wall || 0}/${c?.wallMax || 0} · 余粮 ${c?.foodReserve || 0}%</div>
                     <div style="display:flex;flex-wrap:wrap;gap:0.3rem">
                       ${Object.values(SPY_OPS_V7).map((op) => {
                         const req = requiredInfiltration(state, op.id, player);
@@ -2077,7 +2079,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
           ${spies.length < maxSpies && enemyCitiesForSpy.length ? `
             <div class="v2-inline-form" style="margin-top:0.35rem">
               <select class="v2-select" id="court-spy-city">
-                ${enemyCitiesForSpy.slice(0, 18).map((c) => `<option value="${esc(c.key)}">${esc(cityNameV2(world, c.key))}（${esc(factionNameV2(world, state, c.owner))} · 守军${c.troops}）</option>`).join("")}
+                ${enemyCitiesForSpy.slice(0, 18).map((c) => `<option value="${esc(c.key)}">${esc(cityNameV2(world, c.key))}（${esc(factionNameV2(world, state, c.owner))} · 守军${countReport(state,c)}）</option>`).join("")}
               </select>
               <button type="button" class="v2-btn secondary" id="btn-court-plant-spy">🕵️ 派遣暗桩 (22钱)</button>
             </div>` : ""}
@@ -3211,6 +3213,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       </div>
 
       <details data-pane="saves" class="personal-vault" id="cloud-save"></details>
+      <details data-pane="saves" class="personal-vault" id="account-save"></details>
       <div class="national-row" data-pane="saves">
         <button type="button" class="v2-btn secondary" id="menu-export-save">导出存档 JSON</button>
         <button type="button" class="v2-btn quiet" id="menu-export-quarterly" hidden>导出迁移前旧档</button>
@@ -3278,7 +3281,7 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       applyCommand((s) => setTacticalMode(s, nextMode), nextMode === "auto" ? "关键会战已切换为全自动结算" : "关键会战已开启「亲临督战」战术沙盘");
       renderMenuDialog();
     });
-    attachVault($("cloud-save"),world,getState,loaded=>{
+    const restoreCloud=loaded=>{
       if(onNewGame(loaded)===false)return false;
       selectedEdge=selectedArmyId=null;
       selectedCity=Object.values(loaded.cities).find(c=>c.owner===loaded.player)?.key||world.cities[0].key;
@@ -3290,7 +3293,10 @@ export function createUiV2({ world, sound, getState, setState, mapApi, openNatio
       closeDialogSafe(dialog);
       mapApi.fitAll();
       showTicker("云档已载入。");
-    },(w,raw)=>importCouncilSave(w,raw).state);
+    };
+    const readCloud=(w,raw)=>importCouncilSave(w,raw).state;
+    attachVault($("cloud-save"),world,getState,restoreCloud,readCloud);
+    attachAccount($("account-save"),world,getState,restoreCloud,readCloud);
     for(const [id,flag] of [["menu-detail","lowDetail"],["menu-light","cycleLight"]])$(id).onclick=()=>{
       applyCommand(s=>({...s,[flag]:!s[flag]}),"画面设置已生效。");
       renderMenuDialog();

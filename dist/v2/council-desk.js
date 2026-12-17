@@ -1,3 +1,5 @@
+import {dynastyDesk} from "./dynasty-desk.js";
+import {endings as reignTitles} from "./succession.js";
 import {dilemma,settleDilemma,assessment} from "./annals.js";
 import { imperialDesk } from "./imperial-ui.js";
 import { allowancePanel } from "./allowance.js";
@@ -61,11 +63,12 @@ export function createCouncilDesk(world, api) {
   let proposedRoute;
   let comparison;
   const pages = proceedings(world,{ content, desc:(text)=>desc(text), group, card, button, mutate, select:(name)=>select(name), api, leave, node });
-  const routesLabel = { chapter:"郡国立业", security: "江夏立足", conquest: "拓土立制", reunite: "重整疆土", handover: "交班守成" };
+  const routesLabel = { ...reignTitles,chapter:"郡国立业", security: "江夏立足", conquest: "拓土立制", reunite: "重整疆土", handover: "交班守成" };
   const select = (name,city) => { if(city)focusCity=city; pages.reset(); tab = name; message.textContent = ""; render(); content.scrollTop = 0; };
   const desc = (text) => node("p", text, "national-copy");
 
   const imperial=imperialDesk(world,{content,desc,group,card,button,mutate,select,api,leave,node,rerender:render});
+  const throne=dynastyDesk(world,{content,desc,group,card,button,mutate,select,api,leave,node,rerender:render});
   function mutate(action, status, then) {
     try {
       const next = action(api.getState());
@@ -85,6 +88,7 @@ export function createCouncilDesk(world, api) {
     }
     focusCity = city;
     imperial.reset(city);
+    throne.reset(city);
     select(pane);
   }
 
@@ -326,7 +330,7 @@ export function createCouncilDesk(world, api) {
       desc("民生取治安与生产力均值，安定根据疲惫与动荡郡县计算，守土以开局辖城为准。")));
     if(data.annal)content.append(card(data.annal.name,desc(cityNameV2(world,data.annal.city)+" · "+data.annal.choice)));
     if (data.conclusion && victory?.cities) {
-      const fates = {alliance:"盟书犹在，三度运粮皆如期而至。江东借出的将士，如今也守在江夏城头。",
+      const fates = {...reignTitles,alliance:"盟书犹在，三度运粮皆如期而至。江东借出的将士，如今也守在江夏城头。",
         defense:"堤防七段连成一线。青壮卸下土筐，城下的集市又开了起来。",
         conserve:"两军暂息，户籍上多出了归乡的姓名。城头还有守备，田间已有人耕种。",
         conquest:"新郡重编户册，收回的第一笔钱粮已经入库。边界以外，诸侯正另作打算。",
@@ -339,7 +343,7 @@ export function createCouncilDesk(world, api) {
       end.classList.add("chapter-finale");
       content.append(end);
     }
-    const candidates = Object.values(state.officers).filter(({ faction, key, capturedBy }) => faction === state.player && key !== law.ruler && !capturedBy);
+    const candidates = Object.values(state.officers).filter(({ faction, key, capturedBy }) => faction === state.player && key !== law.ruler && !capturedBy && !state.officers[key].retired);
     const choices = node("select");
     choices.append(new Option("请选择继任者", ""));
     for (const row of candidates) choices.append(new Option(row.name + " · 忠诚 " + row.loyalty, row.key));
@@ -380,7 +384,8 @@ export function createCouncilDesk(world, api) {
         return control;
       }));
     content.replaceChildren();
-    if (tab === "model") {
+    if(tab==="dynasty")throne.dynasty(state);
+    else if (tab === "model") {
       content.append(api.model());
       const sources = Object.entries(state.council.rivals).filter(([, aim]) => aim.through > state.turn);
       const names = { model: "模型拟令", rules: "规则拟令", fallback: "模型异常，由规则接手" };
@@ -394,6 +399,7 @@ export function createCouncilDesk(world, api) {
         group(...item.choices.map((txt,i)=>button(txt,"annal-"+i,()=>mutate(s=>settleDilemma(world,s,i),"诏令已颁，见纪事。"))))));
     }
     dialog.dataset.page=tab;
+    dialog.querySelector("#national-title").textContent=tab==="dynasty"?"中书台　·　天下大政":"全国统筹";
   }
 
   dialog.querySelector("[data-national-close]").onclick = () => dialog.close();

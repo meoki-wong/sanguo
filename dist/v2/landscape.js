@@ -1,5 +1,9 @@
 // Rebuild routes on a simulation change. The ambient loop only interpolates the visible convoy sprites.
+import {riverFleet} from "./terrain-details.js";
 export function landscape(positions,edges,redraw) {
+  const navy=new Image();
+  navy.onload=redraw;
+  navy.src=new URL("../assets/battle-formations.webp",import.meta.url);
   const hosts = new Image();
   hosts.onload = redraw;
   hosts.src = new URL("../assets/hosts.webp",import.meta.url);
@@ -12,6 +16,7 @@ export function landscape(positions,edges,redraw) {
       const a=positions.get(from), b=positions.get(to);
       if (a && b) routes.push({ a,b,type });
     };
+    for(const t of state.council?.dynasty?.merchants||[])add(t.to,t.from,"exchange");
     for (const r of state.council?.migrations || []) add(r.from,r.to,"refugees");
     for (const [from,to] of Object.entries(state.supplyLinks || {})) add(from,to,"supply");
     if(state.council?.tradeRoads){
@@ -53,12 +58,12 @@ export function landscape(positions,edges,redraw) {
         ctx.font="bold "+11*pixel+"px serif";
         ctx.textAlign="center";
         ctx.fillStyle="#27221d";
-        ctx.fillText(type==="supply"?"辎重":"流民",x,y+15*pixel);
+        ctx.fillText(type==="supply"?"辎重":type==="exchange"?"互市":"流民",x,y+15*pixel);
         ctx.restore();
       }
     }
     if(zoom>=1.24&&!state.lowDetail&&overlay!=="economy")for(const c of Object.values(state.cities)){
-      if(!state.sieges[c.key]&&!c.recruitment&&!state.council?.operation?.axes.includes(c.key))continue;
+      if(!state.sieges[c.key]&&!c.recruitment&&!state.council?.operation?.axes.includes(c.key)&&!state.council?.wings?.some(w=>w.axes.includes(c.key)))continue;
       const [x,y]=positions.get(c.key);
       const xOff=c.troops>1800?35:29;
       atlas(x-xOff*pixel,y+pixel*10,c.troopType==="cavalry"?1:0,Math.min(46,xOff+zoom*2),false);
@@ -79,7 +84,13 @@ export function landscape(positions,edges,redraw) {
           ctx.fill();
         }
       }
-      if (army.troopType !== "navy") {
+      if(army.troopType==="navy"){
+        if(navy.naturalWidth){
+          ctx.save();ctx.translate(x,y);ctx.scale((left?-1:1)*pixel,pixel);
+          ctx.drawImage(navy,7,654,610,503,-size*.6,-size*.75,size*1.2,size);ctx.restore();
+        }else riverFleet(ctx,x,y,left,size*pixel,t);
+      }
+      else {
         const kind=army.troopType==="cavalry"?1:army.troopType==="archer"?2:0;
         if(army.troops>1800 && zoom>1.4)atlas(x+(left?1:-1)*pixel*size*.52,y-size*pixel*.34,kind,size*.75,left);
         atlas(x,y,kind,size,left);
